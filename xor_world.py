@@ -35,6 +35,7 @@ state = {
     "rounds": [],          # [{round, reasoning, content, tools, calls, clicks}]：按轮决策记录（唯一权威来源）
     "status": "running",
     "final_reason": "",
+    "model": "",           # 实际使用的模型别名（API 返回的 model 字段；仅别名，不含版本号，见 agent.MODEL）
 }
 
 
@@ -49,6 +50,7 @@ def init(seed_value=0, seed_index=0):
     state["rounds"] = []
     state["status"] = "running"
     state["final_reason"] = ""
+    state["model"] = ""
 
 
 def render():

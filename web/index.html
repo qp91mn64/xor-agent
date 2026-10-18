@@ -13,6 +13,7 @@
   h1 { font-size: 18px; margin: 0 0 8px; }
   h2 { font-size: 14px; margin: 0 0 8px; color: #9cf; }
   #status { margin-bottom: 12px; font-size: 13px; color: #fc9; }
+  #model-hint { margin: -6px 0 12px; font-size: 12px; color: #888; }
   .cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
   .card { background: #1a1a1a; border: 1px solid #333; border-radius: 6px; padding: 12px; }
   canvas#canvas-main { image-rendering: pixelated; }
@@ -36,6 +37,7 @@
 <body>
 <h1>XOR 画布 · AI 选图案实时可视化</h1>
 <div id="status">等待 agent 启动...</div>
+<div id="model-hint" hidden>模型名称不等于精确版本；精确版本请查阅模型提供商的说明文档。</div>
 <div id="nokey" style="display:none;background:#2a1f00;border:1px solid #fc9;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px;">
   <b>缺少 DEEPSEEK_API_KEY</b>：下方为初始画布预览，agent 尚未开始。<br>
   配置步骤：① 在项目目录执行 <code>copy env.example .env</code>；② 编辑 <code>.env</code> 填入 API key 并保存；③ 本页将自动检测到 API key 并开始运行，无需重启程序。
@@ -125,8 +127,10 @@ function render(s) {
   $('nokey').style.display = nokey ? '' : 'none';
   $('status').textContent = nokey
     ? '状态: 等待配置 DEEPSEEK_API_KEY'
-    : `状态: ${s.status} · 点击 ${s.clicks.length} 次 · 已覆盖 ${new Set(s.clicks.map(c => c.index)).size}/${s.grid.length - 1} 格` +
+    : `状态: ${s.status}` + (s.model ? ` · 模型: ${s.model}` : '') +
+      ` · 点击 ${s.clicks.length} 次 · 已覆盖 ${new Set(s.clicks.map(c => c.index)).size}/${s.grid.length - 1} 格` +
       (s.final_reason ? ` · 结束原因: ${s.final_reason}` : '');
+  $('model-hint').hidden = nokey || !s.model;
   drawCanvas(s.grid);
   drawParamGrid(s.grid, s.seed_index);
   drawTimeline(s);

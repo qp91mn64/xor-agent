@@ -207,8 +207,11 @@ def chat_stream(client, messages, round_id):
     )
     content = ""
     reasoning = ""
+    model = None  # API 返回的模型别名（流式每个 chunk 都带，取第一个非空值；只有别名，没有版本号）
     tool_acc = {}  # tool_call index -> {"id","name","arguments"}
     for chunk in stream:
+        if getattr(chunk, "model", None):
+            model = chunk.model
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta
@@ -248,6 +251,7 @@ def chat_stream(client, messages, round_id):
         content=content or None,
         reasoning_content=reasoning or None,
         tool_calls=tool_calls or None,
+        model=model,
     )
 
 
@@ -436,6 +440,12 @@ def main():
         snap()
 
     client = OpenAI(api_key=api_key, base_url="https://api.deepseek.com")
+    # 只显示 API 的模型别名（deepseek-flash）：响应里没有版本字段，精确版本只在官方更新日志/价格页，
+    # 写死版本号会静默过期。首次响应的 model 字段若与请求名不同，再按 API 返回更新（见下方主循环）。
+    xor_world.state["model"] = MODEL
+    write_log(f"模型: {MODEL}", log_file)
+    write_log("提示: 模型名称不等于精确版本；精确版本请查阅模型提供商的说明文档", log_file)
+    snap()
     messages = [{"role": "system", "content": build_system_prompt(args.seed, args.seed_index)}]
 
     tool_call_count = 0
@@ -468,6 +478,11 @@ def main():
                     write_log(f"响应体: {resp.text}", log_file)
                 raise
             write_log(f"本轮请求耗时 {time.monotonic() - t0:.1f}s", log_file)
+            # 以 API 返回的 model 为准（服务端会把旧模型名归一成当前别名）；只在变化时记一行。
+            served_model = getattr(msg, "model", None)
+            if served_model and served_model != xor_world.state.get("model"):
+                xor_world.state["model"] = served_model
+                write_log(f"模型: {served_model}（API 返回；请求名为 {MODEL}）", log_file)
             messages.append(assistant_message(msg))
             log_model_response(msg, log_file)
             reasoning = get_reasoning_content(msg)

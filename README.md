@@ -16,7 +16,7 @@ Vibe Coding。
 
 AI 编程工具：目前用的 DeepSeek Harness（DSH，会话配置里的模型名为 `deepseek-flash`）。最开始用的 Trae，2026-10-15 迁入 DSH。
 
-模型，开发以及项目内 Agent 用：最开始用的 Deepseek-V4-Flash-0731；后续由于旧模型下线，改用 DeepSeek-V4.1-Flash。通过 DeepSeek API 调用。
+模型，开发以及项目内 Agent 用：目前使用 deepseek-flash，曾用 DeepSeek-V4-Flash-0731。通过 DeepSeek API 调用。注：API 只返回模型别名 `deepseek-flash`，精确版本以官方更新日志/价格页为准。
 
 起步：从复用之前的项目 [minimal-agent](https://github.com/qp91mn64/minimal-agent) 代码（偷懒，免得重新发明轮子）开始。
 
@@ -46,6 +46,8 @@ python agent.py --seed 5
 
 打开浏览器，可实时看到 AI 每次"点击"后的画布、参数示意图与 AI 决策过程。决策过程**按真实发生的时间顺序**一轮接一轮显示：每轮的思考 → 点击轨迹 → 模型正文；组头一行概括这轮做了什么（如 `第 5 轮 · 15 格 · 设定×15`、`第 6 轮 · 评估×1`）。**每一轮的思考与模型正文都按轮留档**（只查看/只评估/只输出总结的轮次同样保留），运行结束后仍可在时间线上回看；完整的工具参数与结果存在 `output/<运行ID>/state.json` 的 `rounds[].calls` 里按需查看（界面不展开）。AI 思考过程在命令行与可视化界面同步显示。
 
+启动日志记录一行 `模型: deepseek-flash`，网页状态栏同步显示；API 只返回别名、不返回版本号，因此只显示别名，精确版本请查阅模型提供商的说明文档。
+
 ## 快速测试
 
 ```powershell
@@ -53,6 +55,7 @@ python tests/selftest.py        # 离线自测（渲染/工具/快照/按轮记�
 python tests/fake_agent.py      # 假 Agent 回归：用假流式 client 跑真实主循环，验证终止条件与计数口径；不消耗 tokens
 python tests/sim_agent.py       # 模拟 Agent 测试，不消耗 tokens，也可测试前端 UI
 python tests/check_timeline.py  # 测试模型输出是否可见
+python tests/probe_model_metadata.py  # 抓 API 原始返回，核对模型别名/元数据（需要 key，约几十 tokens；结果存 output/probe/）
 ```
 
 详见各测试代码。
@@ -72,6 +75,7 @@ xor-agent/
 │   ├── fake_agent.py                   # 假 Agent 回归（终止条件与计数口径）
 │   ├── sim_agent.py                    # 模拟 Agent 测试
 │   ├── check_timeline.py               # 测试模型输出是否可见
+│   ├── probe_model_metadata.py         # 模型元数据探针
 │   └── example_data*.txt               # 模拟 Agent 样例数据
 ├── web/index.html                  # 可视化
 ├── .gitignore

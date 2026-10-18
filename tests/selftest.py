@@ -19,11 +19,11 @@ def test_stream_accumulation():
 
     import agent
 
-    def mk_chunk(reasoning="", content="", tool_calls=None):
+    def mk_chunk(reasoning="", content="", tool_calls=None, model="deepseek-flash"):
         delta = SimpleNamespace(
             reasoning_content=reasoning or None, content=content or None, tool_calls=tool_calls
         )
-        return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta)], model=model)
 
     def mk_tc(index, id_="", name="", args=""):
         return SimpleNamespace(
@@ -53,6 +53,7 @@ def test_stream_accumulation():
         msg = agent.chat_stream(FakeClient(), [], 1)
         assert msg.reasoning_content == "思考第一段。", msg.reasoning_content
         assert msg.content == "输出"
+        assert msg.model == "deepseek-flash", msg.model  # 流式 chunk 的 model 字段要带回（日志/网页显示用）
         assert len(msg.tool_calls) == 1
         tc = msg.tool_calls[0]
         assert tc.id == "call_1" and tc.function.name == "set_region"
