@@ -36,6 +36,7 @@ state = {
     "status": "running",
     "final_reason": "",
     "model": "",           # 实际使用的模型别名（API 返回的 model 字段；仅别名，不含版本号，见 agent.MODEL）
+    "theme": None,         # {"name","en","meaning"}：最终总结主题（agent 解析/补录，运行结束前写入）
 }
 
 
@@ -51,6 +52,7 @@ def init(seed_value=0, seed_index=0):
     state["status"] = "running"
     state["final_reason"] = ""
     state["model"] = ""
+    state["theme"] = None
 
 
 def render():
@@ -183,9 +185,10 @@ def coverage():
 def snapshot(out_dir="output"):
     """写 <out_dir>/state.json 与 <out_dir>/state.png（画布当前状态的渲染图）。
 
-    state.json 供实时可视化（SSE 推送 + web 轮询兜底）；state.png 是同一画布状态的
-    512×512 灰度渲染图（numpy render + PIL 存盘），随快照覆盖写、运行结束即最终画布，
-    供后台存档/离线查看——web 前端不读此图，按 grid 用 canvas 复刻渲染。
+    state.json 是运行档案（供离线查看/check_timeline）；**web 不读这个文件**——HTTP 层
+    直接把内存里的 state 序列化返回（见 agent._Handler._serve_state_json），避免页面
+    轮询与写文件并发。state.png 是同一画布状态的 512×512 灰度渲染图（numpy render +
+    PIL 存盘），随快照覆盖写、运行结束即最终画布，后台存档用。
     """
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "state.json"), "w", encoding="utf-8") as f:

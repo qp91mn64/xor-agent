@@ -31,6 +31,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 import pattern_desc
+import theme
 import tools
 import xor_world
 from logger import (
@@ -112,6 +113,10 @@ def init_run_dir():
 # 每个连接一个队列，广播时只保留最新事件（快照语义，丢弃中间版本无妨）。
 _sse_lock = threading.Lock()
 _sse_clients = set()  # {queue.Queue}
+# 页面最近一次取 /output/state.json 的时间：运行结束前据此等页面拿到最终快照。
+# 只用于“有页面在轮询”的判断，没有页面时不会拖慢退出。
+_state_fetch_seen = False
+_last_state_fetch = 0.0
 
 
 def _sse_broadcast(event, data):
@@ -143,7 +148,10 @@ def build_system_prompt(seed_value, seed_index):
 - 每个非种子区域都要被你点击设定过：未点击的区域默认纯黑、视为未处理。刻意选用 a=0（纯黑）作为图案是允许的，但要显式点击设定。
 - 建议先 evaluate 了解初始状态，再规划点击顺序。
 
-结束：当画布已足够好或工具调用次数将尽时，直接输出一段最终总结文字即可（不再调用工具）。"""
+结束：当画布已足够好或工具调用次数将尽时，直接输出最终总结（不再调用工具）。
+最终总结必须以下面三行开头，缺一不可（不要加粗、不要加书名号）：
+{theme.FORMAT_HINT}
+空一行后，再写详细设计说明（构图、分区、明暗、种子区域的用法等，长度不限）。"""
 
 
 def get_api_key_or_none():
@@ -196,19 +204,25 @@ def clear_reasoning_live():
     _sse_broadcast("reasoning", {"round": -1, "reasoning": ""})
 
 
-def chat_stream(client, messages, round_id):
+def chat_stream(client, messages, round_id, use_tools=True, live=True, verbose=True):
     """流式调用并累积 delta（思考/正文/工具调用），返回 SimpleNamespace 形式的 msg。
 
     思考增量实时打印到控制台，并写入 reasoning_live.json 供 web 轮询。
     流式传输本身不改变 token 计费（仅传输方式不同），无额外成本。
+
+    use_tools=False：主题补录用，不把工具清单发给模型，避免它又去调工具。
+    live=False：补录不写 reasoning_live、不推 SSE，避免时间线多出一轮。
+    verbose=False：补录不在控制台打印思考/换行。
     """
-    stream = client.chat.completions.create(
-        model=MODEL, messages=messages, tools=tools.TOOLS, stream=True
-    )
+    request = {"model": MODEL, "messages": messages, "stream": True}
+    if use_tools:
+        request["tools"] = tools.TOOLS
+    stream = client.chat.completions.create(**request)
     content = ""
     reasoning = ""
     model = None  # API 返回的模型别名（流式每个 chunk 都带，取第一个非空值；只有别名，没有版本号）
     tool_acc = {}  # tool_call index -> {"id","name","arguments"}
+    last_live = 0.0  # 最近一次写 reasoning_live 的时间：真实流每秒几十个 delta，限到 20 次/秒
     for chunk in stream:
         if getattr(chunk, "model", None):
             model = chunk.model
@@ -220,8 +234,12 @@ def chat_stream(client, messages, round_id):
         r = getattr(delta, "reasoning_content", None)
         if r:
             reasoning += r
-            print(r, end="", flush=True)
-            write_reasoning_live(round_id, reasoning)
+            if verbose:
+                print(r, end="", flush=True)
+            now = time.monotonic()
+            if live and now - last_live >= 0.05:
+                write_reasoning_live(round_id, reasoning)
+                last_live = now
         if delta.content:
             content += delta.content
         if getattr(delta, "tool_calls", None):
@@ -234,11 +252,12 @@ def chat_stream(client, messages, round_id):
                         acc["name"] = tc.function.name
                     if tc.function.arguments:
                         acc["arguments"] += tc.function.arguments
-    print()  # 思考（若有）结束换行；无思考时也换行，避免与后续输出粘连
-    if reasoning:
+    if verbose:
+        print()  # 思考（若有）结束换行；无思考时也换行，避免与后续输出粘连
+    if reasoning and live:
         # 兜底写：流式结束确保 reasoning_live.json 含本轮完整思考。
         # 若 API 一次性返回 reasoning（非增量 delta），上面的增量写只发生在最后一瞬，
-        # web 1 秒轮询可能错过写入窗口；此处兜底保证文件必有内容（下一轮覆盖或结束清除）。
+        # web 3 秒轮询可能错过写入窗口；此处兜底保证文件必有内容（下一轮覆盖或结束清除）。
         write_reasoning_live(round_id, reasoning)
     tool_calls = [
         SimpleNamespace(
@@ -253,6 +272,39 @@ def chat_stream(client, messages, round_id):
         tool_calls=tool_calls or None,
         model=model,
     )
+
+
+def _repair_theme(client, final_content, fallback, log_file):
+    """最终总结没有完整主题抬头时，补录一次（不占轮次、不写实时思考）。
+
+    只带“最终总结 + 补录要求”两条，不回放整段工具对话/几万字思考：补录是收尾后的
+    元数据请求，不该为了一次主题再付一遍完整上下文的输入 token。
+    返回补录解析结果；补录失败/仍不完整时退回已有部分（可能只有 name，也可能 None）。
+    """
+    write_log("最终总结未给出完整主题，补录一次", log_file)
+    repair_messages = [
+        {"role": "system", "content": "你是数字艺术家。根据上一条最终总结补一条主题信息，只输出要求的三行。"},
+        {"role": "assistant", "content": final_content},
+        {"role": "user", "content": theme.REPAIR_PROMPT},
+    ]
+    try:
+        msg = chat_stream(
+            client,
+            repair_messages,
+            0,
+            use_tools=False,
+            live=False,
+            verbose=False,
+        )
+    except Exception as exc:
+        write_log(f"主题补录失败（{type(exc).__name__}），使用已解析部分", log_file)
+        return fallback
+    content = msg.content or ""
+    write_log(f"主题补录输出: {content}", log_file)
+    parsed = theme.parse_theme(content)
+    if parsed and parsed.get("name") and parsed.get("meaning"):
+        return parsed
+    return parsed or fallback
 
 
 def _is_sensitive_path(path):
@@ -272,6 +324,16 @@ class _Handler(SimpleHTTPRequestHandler):
     # HTTP/1.1：SSE 长连接必需（HTTP/1.0 无标准 keep-alive 流）；静态响应均带 Content-Length，兼容连接复用
     protocol_version = "HTTP/1.1"
 
+    # 字体 MIME：Windows 注册表不认 woff2/ttf，mimetypes 会退回 application/octet-stream，
+    # Chromium 会拒绝加载 @font-face，页面静默回退系统字体（2026-11-27 实测，见 context-log）。
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".woff2": "font/woff2",
+        ".woff": "font/woff",
+        ".ttf": "font/ttf",
+        ".otf": "font/otf",
+    }
+
     def __init__(self, *args, directory=None, **kwargs):
         super().__init__(*args, directory=directory, **kwargs)
 
@@ -279,6 +341,7 @@ class _Handler(SimpleHTTPRequestHandler):
         # 先解码再规范化路径再检查：URL 编码的路径穿越（%2e%2e=..、%2eenv=.env）可绕过
         # 未解码路径上的白名单与敏感检查，translate_path 解码 normpath 后落到根目录文件
         # （实测可下载 .env 与 agent.py 源码，见 context-log/2026-08-22_HTTP路径穿越密钥泄露.md）
+        global _state_fetch_seen, _last_state_fetch
         raw = urllib.parse.unquote(self.path.split("?")[0])
         if raw == "/events":
             self._serve_sse()
@@ -294,13 +357,21 @@ class _Handler(SimpleHTTPRequestHandler):
         if _is_sensitive_path(path):
             self.send_error(404)
             return
+        if path == "/output/state.json":
+            # 页面轮询的 state 直接取内存里的权威状态，不读 output/<运行ID>/state.json：
+            # 写档案与读页面并发时，Windows 上 os.replace 会因文件被读打开而失败；
+            # 返回内存快照既没有半个 JSON，也不会与写文件抢锁。
+            _state_fetch_seen = True
+            _last_state_fetch = time.monotonic()
+            self._serve_state_json()
+            return
         if path in ("/", "/index.html"):
             path = "/web/index.html"
             self.path = path
-        # 固定 URL → 当前运行文件夹：web 只轮询 /output/state.json 与 /output/reasoning_live.json，
+        # 固定 URL → 当前运行文件夹：web 只轮询 /output/reasoning_live.json（state 走内存），
         # 实际文件落在 output/<运行ID>/ 下（每次运行独立文件夹，历史不覆盖）；RUN_ID 未建立时
         # 原样走白名单（output/ 根下无该文件 → 404，等价于"运行尚未开始"）
-        if path in ("/output/state.json", "/output/reasoning_live.json") and RUN_ID:
+        if path == "/output/reasoning_live.json" and RUN_ID:
             self.path = f"/output/{RUN_ID}/{path.rsplit('/', 1)[-1]}"
             path = self.path
         # 白名单：只有 /web/ 与 /output/ 前缀可达（规范化后，../ 已消解）
@@ -323,6 +394,21 @@ class _Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(f.read())
             return
         super().do_GET()
+
+    def _serve_state_json(self):
+        """把内存里的 xor_world.state 序列化返回（页面轮询用）。
+
+        不读 output/<运行ID>/state.json：写档案与页面读并发时，Windows 上原子替换会
+        因文件被读打开而失败；内存快照也不会有半个 JSON。state 顶层键固定，列表追加
+        在 GIL 下是原子的，序列化拿到的是某个一致瞬间。
+        """
+        payload = json.dumps(xor_world.state, ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _serve_sse(self):
         """SSE 长连接：浏览器 EventSource 订阅，接收 reasoning（思考增量）与 state（快照）事件。
@@ -368,6 +454,9 @@ class _Server(socketserver.ThreadingTCPServer):
 
 def start_server(root, port=0):
     """启动 stdlib HTTP 服务（后台线程），返回 (httpd, 实际端口)；端口被占时返回 (None, None)"""
+    global _state_fetch_seen, _last_state_fetch
+    _state_fetch_seen = False
+    _last_state_fetch = 0.0
     handler = partial(_Handler, directory=root)
     try:
         httpd = _Server(("127.0.0.1", port), handler)
@@ -392,6 +481,28 @@ def snap():
     """快照到当前运行文件夹（output/<时间戳>/state.json）+ SSE 广播 state（web 实时收到更新，无需轮询等文件）"""
     xor_world.snapshot(out_dir=init_run_dir())
     _sse_broadcast("state", xor_world.state)
+
+
+def wait_for_final_state_delivery(ready_time, max_wait=4.0):
+    """最终快照写完后，等页面真正取走它，再让进程退出。
+
+    背景：页面每 3 秒轮询一次；主循环结束到进程退出不到 0.1 秒，最后一次轮询
+    大概率还停在“运行中”，最终一轮和主题就再也到不了页面（2026-11-25 实测）。
+    SSE 只是入队、由守护线程写出，进程退出也会把它带走，所以先给 SSE 0.5 秒刷出；
+    有轮询页面时再等它取一次（ready_time 之后），最多 max_wait 秒。
+    没有页面请求过 state.json 时直接返回，不拖慢无浏览器/CI 运行。
+    """
+    with _sse_lock:
+        has_sse = bool(_sse_clients)
+    if has_sse:
+        time.sleep(0.5)
+    if not _state_fetch_seen or time.monotonic() - _last_state_fetch > 15:
+        return
+    deadline = time.monotonic() + max_wait
+    while time.monotonic() < deadline:
+        if _last_state_fetch >= ready_time:
+            return
+        time.sleep(0.1)
 
 
 def main():
@@ -537,9 +648,22 @@ def main():
     # 结果判定：依据画布状态，而非模型输出
     coverage = xor_world.coverage()
     success = coverage == xor_world.ROWS * xor_world.COLS - 1  # 63 个非种子区域
+    # 主题只从最终总结取：抬头缺失/不完整时补录一次；画布未完成则不补（没作品可命名）
+    theme_data = None
+    if success and msg is not None and msg.content:
+        theme_data = theme.parse_theme(msg.content)
+        if not (theme_data and theme_data.get("name") and theme_data.get("meaning")):
+            theme_data = _repair_theme(client, msg.content, theme_data, log_file)
+    if theme_data:
+        xor_world.state["theme"] = theme_data
+        write_log(
+            f"主题: {theme_data['name']}｜{theme_data['en'] or '无'}｜{theme_data['meaning'] or '（无）'}",
+            log_file,
+        )
     xor_world.state["status"] = "success" if success else "incomplete"
     xor_world.state["final_reason"] = reason or "达到循环上限"
     snap()
+    ready_time = time.monotonic()  # 最终快照已完整落盘：此后页面取到的一定是终态
     result_text = (
         f"{'成功' if success else '失败'}：{reason or '达到循环上限'}。"
         f"已点击 {coverage}/63 个非种子区域。"
@@ -552,8 +676,11 @@ def main():
         log_file,
     )
     write_log(f"日志已保存: {log_file}，可视化 http://127.0.0.1:{port}/", log_file)
-    clear_reasoning_live()  # 运行结束，删除实时思考中间文件（web 面板随之隐藏）
     print(result_text)
+    if _state_fetch_seen and time.monotonic() - _last_state_fetch <= 15:
+        write_log("最终状态已写入；等待页面取走（最多 4 秒）", log_file)
+    wait_for_final_state_delivery(ready_time)  # 有页面时等它取走终态再退出，否则最后一轮/主题会丢
+    clear_reasoning_live()  # 运行结束，删除实时思考中间文件（web 面板随之隐藏）
 
 
 if __name__ == "__main__":

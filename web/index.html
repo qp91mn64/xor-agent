@@ -4,298 +4,878 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-<meta http-equiv="Pragma" content="no-cache">
-<meta http-equiv="Expires" content="0">
-<title>XOR 画布 · AI 选图案实时可视化</title>
+<title>XOR Agent · 实时可视化</title>
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: Consolas, "Microsoft YaHei", monospace; background: #111; color: #ddd; margin: 0; padding: 16px; }
-  h1 { font-size: 18px; margin: 0 0 8px; }
-  h2 { font-size: 14px; margin: 0 0 8px; color: #9cf; }
-  #status { margin-bottom: 12px; font-size: 13px; color: #fc9; }
-  #model-hint { margin: -6px 0 12px; font-size: 12px; color: #888; }
-  .cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-  .card { background: #1a1a1a; border: 1px solid #333; border-radius: 6px; padding: 12px; }
-  canvas#canvas-main { image-rendering: pixelated; }
-  canvas { border: 1px solid #444; background: #000; }
-  #timeline { max-height: 460px; overflow-y: auto; width: 480px; font-size: 12px; }
-  #timeline-box { position: relative; }
-  #follow-btn {
-    position: absolute; right: 8px; bottom: 8px; z-index: 2;
-    background: #9bf; color: #0a0a0a; border: none; border-radius: 4px;
-    padding: 3px 10px; font-size: 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.6);
+  @font-face{
+    font-family:'Fusion Pixel 12px';
+    src:url('/web/fonts/fusion-pixel-12px-mono-zh-hans.woff2') format('woff2');
+    font-display:block;
   }
-  #follow-btn:hover { background: #acf; }
-  .group { border-bottom: 1px dashed #333; padding: 4px 0; }
-  .ghead { color: #9cf; font-weight: bold; }
-  .cells { margin: 2px 0; }
-  .cell b { color: #fc9; }
-  .why { color: #8c8; margin-top: 2px; white-space: pre-wrap; }
-  .answer { color: #ddd; margin-top: 4px; white-space: pre-wrap; border-left: 3px solid #9cf; padding-left: 8px; }
+  @font-face{
+    font-family:'IBM Plex Sans SC';
+    src:url('/web/fonts/plex/IBMPlexSansSC-Regular.woff2') format('woff2');
+    font-display:block;
+  }
+  @font-face{
+    font-family:'IBM Plex Mono';
+    src:url('/web/fonts/plex/IBMPlexMono-Regular.woff2') format('woff2');
+    font-display:block;
+  }
+  :root{
+    --paper:#fff;
+    --ink:#000;
+    --plex:'IBM Plex Sans SC',"Microsoft YaHei",sans-serif;
+    --plexmono:'IBM Plex Mono','IBM Plex Sans SC',"Microsoft YaHei",monospace;
+    --pixel:'Fusion Pixel 12px',"Microsoft YaHei",sans-serif;
+    --page-w:1040px;
+    --page-pad:64px;
+    --info-gap:24px;
+    --art-outer:640px;
+    --frame-w:16px;
+    --theme-w:368px;
+    --theme-inset:48px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--paper);color:var(--ink)}
+  body{font-family:var(--plex);font-size:12px;line-height:20px;-webkit-font-smoothing:antialiased}
+  ::selection{background:#000;color:#fff}
+  ::-moz-selection{background:#000;color:#fff}
+  [hidden]{display:none!important}
+  canvas{display:block;image-rendering:pixelated}
+  code{font-family:var(--plexmono)}
+  #page{width:var(--page-w);margin:0 auto;padding:var(--page-pad) 0}
+
+  /* 标题 */
+  #header{width:var(--page-w)}
+  #titlewrap{width:var(--page-w);display:flex;justify-content:flex-start}
+  #title{width:1040px;height:80px}
+
+  /* 信息行 */
+  #info{width:var(--page-w);margin-top:var(--info-gap)}
+  #infoLine{display:flex;flex-wrap:wrap;gap:0 28px;align-items:baseline}
+  #info .item{display:flex;gap:8px;align-items:baseline;white-space:nowrap;min-width:0}
+  #info .item.long{white-space:normal}
+  #info .k{letter-spacing:1px}
+  #info .v{font-family:var(--plexmono);font-variant-numeric:tabular-nums}
+  #info .item.long .v{font-family:var(--plex);white-space:normal;overflow-wrap:break-word}
+  #infoNote{margin-top:4px}
+  #foot{margin-top:24px;width:var(--page-w);display:none;align-items:baseline;justify-content:space-between;gap:24px}
+  #foot .note{flex:1 1 auto}
+
+  /* 像素字体阈值分割：把灰度边缘压成纯黑/纯白。抗锯齿本身交给浏览器处理：
+     不再用合成层/opacity 强行切灰度，那种做法在 Chromium 有效、Firefox 无效，
+     反而让两边的彩色次像素表现不一致。 */
+  #theme .name{filter:url(#pxthr)}
+
+  /* 无密钥引导 */
+  #nokey{width:var(--page-w);margin-top:var(--info-gap)}
+  #nokeyrule{width:1040px;height:2px}
+  #nokeyBody{padding-top:10px}
+  #nokey .h{font-size:13px;line-height:20px;letter-spacing:1px}
+  #nokey .sub{margin-top:2px}
+  #nokey .steps{margin-top:4px}
+  #nokey .short{line-height:20px}
+
+  /* 主画面：两个框 */
+  #main{position:relative;width:var(--page-w);height:var(--art-outer);margin-top:var(--info-gap)}
+  #artframe,#themeframe{position:absolute;display:block}
+  #artframe{left:0;top:0;width:var(--art-outer);height:var(--art-outer)}
+  #artwrap{position:absolute;left:calc(var(--frame-w) + 48px);top:calc(var(--frame-w) + 48px);width:512px;height:512px}
+  #art{width:512px;height:512px}
+  #overlay{position:absolute;left:0;top:0;width:512px;height:512px;pointer-events:none}
+  #inspect{position:absolute;display:none;background:#fff;border:1px solid #000;padding:1px 6px;white-space:nowrap;z-index:6;pointer-events:none}
+
+  #theme{position:absolute;left:calc(var(--art-outer) + 32px);top:0;width:var(--theme-w);height:var(--art-outer)}
+  #themeframe{left:0;top:0;width:var(--theme-w);height:var(--art-outer)}
+  #themecontent{position:absolute;inset:var(--theme-inset);display:flex;flex-direction:column;
+    justify-content:center;align-items:center;text-align:center}
+  #theme .label{font-size:12px;line-height:16px;letter-spacing:2px}
+  #theme .name{font-family:var(--pixel);font-size:24px;line-height:32px;font-weight:400;letter-spacing:1px;margin:8px 0 0}
+  #theme .en{font-family:var(--plexmono);font-size:12px;line-height:16px;letter-spacing:1px;margin:4px 0 0}
+  #rule{width:272px;height:2px;margin-top:16px}
+  #theme .meaning{width:272px;font-size:12px;line-height:20px;margin:16px 0 0}
+  /* 创作中只留标签+名称：最终主题万一也叫“创作中”，靠是否有英文/规则线/含义区分 */
+  body.theme-working #theme .en,body.theme-working #rule,body.theme-working #theme .meaning{display:none}
+  /* 解析失败是系统状态，不是 AI 起的主题名：不显示英文/规则线，名称改用正文字号 */
+  body.theme-fallback #theme .en,body.theme-fallback #rule{display:none}
+  body.theme-fallback #theme .name{font-family:var(--plex);font-size:12px;line-height:20px;letter-spacing:1px;margin:4px 0 0;filter:none}
+  /* 无密钥时 agent 尚未开始，不能写“创作中”：用系统状态，和最终主题、解析失败都区分开 */
+  body.theme-idle #theme .en,body.theme-idle #rule,body.theme-idle #theme .meaning{display:none}
+  body.theme-idle #theme .name{font-family:var(--plex);font-size:12px;line-height:20px;letter-spacing:1px;margin:4px 0 0;filter:none}
+
+  /* 过程面板：无框，顶部 2px 缝 */
+  #process{position:relative;width:var(--page-w);height:36px;margin-top:32px}
+  #processrule{position:absolute;left:0;top:0;width:100%;height:2px}
+  #processinner{position:absolute;inset:0;padding:8px 0;display:flex;flex-direction:column}
+  #processToggle{display:flex;justify-content:space-between;align-items:center;width:100%;height:20px;
+    background:none;border:0;padding:0;margin:0;font:inherit;color:#000;cursor:pointer;text-align:left;
+    font-family:var(--pixel);font-weight:400}
+  #processToggle .act{border-bottom:1px solid #000}
+  #process.open #processToggle .act{border-bottom:0}
+  #timeline{display:none;height:360px;overflow-y:auto;margin-top:8px;padding-right:6px;
+    scrollbar-width:thin;scrollbar-color:#000 #fff}
+  #timeline:focus{outline:none}
+  #timeline:focus-visible{outline:1px solid #000;outline-offset:2px}
+  #timeline::-webkit-scrollbar{width:6px}
+  #timeline::-webkit-scrollbar-thumb{background:#000}
+  #timeline::-webkit-scrollbar-track{background:#fff}
+  #process.open #timeline{display:block}
+  /* 组间线 E2：mask 12 顶行，1px、4px 黑 / 12px 白 */
+  #timeline .group{border-bottom:0;position:relative;padding:8px 0 12px}
+  #timeline .group::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;
+    background-image:var(--xor-rule-12);background-repeat:repeat-x;background-size:16px 1px}
+  #timeline .group:last-child::after{display:none}
+  #timeline .ghead{font-family:var(--pixel);font-weight:400}
+  #timeline .why{white-space:pre-wrap;margin-top:4px}
+  #timeline .cells{margin-top:4px;font-family:var(--pixel);font-weight:400}
+  #timeline .cells b{font-weight:400}
+  #timeline .prev{opacity:.55}
+  /* 引用竖线：和组间线同一套 XOR 纹理（mask 12，4px 黑 / 12px 白），
+     往内挪 6px、文字再让 8px，避免贴着页边显得过黑。默认只给思考；切到输出时同理。 */
+  #timeline .why,#timeline .answer{position:relative}
+  #timeline .answer{padding-left:14px;margin-top:6px;white-space:pre-wrap}
+  body.line-why #timeline .answer{padding-left:0}
+  body.line-why #timeline .why{padding-left:14px}
+  body.line-none #timeline .answer,body.line-none #timeline .why{padding-left:0}
+  #timeline .why::before,#timeline .answer::before{content:"";position:absolute;left:6px;top:0;bottom:0;width:1px;
+    background-image:var(--xor-rule-12v);background-repeat:repeat-y;background-size:1px 16px}
+  body.line-why #timeline .answer::before,
+  body.line-answer #timeline .why::before,
+  body.line-none #timeline .answer::before,
+  body.line-none #timeline .why::before{display:none}
+  #timeline .empty{padding:8px 0;opacity:.55}
+  #followBtn{position:absolute;right:16px;bottom:8px;z-index:2;background:#fff;color:#000;border:1px solid #000;
+    border-radius:0;padding:1px 8px;font:12px/16px var(--plex);cursor:pointer}
+  #followBtn:hover{background:#000;color:#fff}
+
 </style>
 </head>
 <body>
-<h1>XOR 画布 · AI 选图案实时可视化</h1>
-<div id="status">等待 agent 启动...</div>
-<div id="model-hint" hidden>模型名称不等于精确版本；精确版本请查阅模型提供商的说明文档。</div>
-<div id="nokey" style="display:none;background:#2a1f00;border:1px solid #fc9;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px;">
-  <b>缺少 DEEPSEEK_API_KEY</b>：下方为初始画布预览，agent 尚未开始。<br>
-  配置步骤：① 在项目目录执行 <code>copy env.example .env</code>；② 编辑 <code>.env</code> 填入 API key 并保存；③ 本页将自动检测到 API key 并开始运行，无需重启程序。
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="pxthr" color-interpolation-filters="sRGB" x="-2%" y="-20%" width="104%" height="140%">
+    <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1 -1 -1 3 0" result="a"/>
+    <feComponentTransfer in="a" result="b"><feFuncA type="discrete" tableValues="0 0 1 1 1"/></feComponentTransfer>
+    <feFlood flood-color="#000" result="ink"/>
+    <feComposite in="ink" in2="b" operator="in"/>
+  </filter>
+</svg>
+
+<div id="page">
+  <header id="header">
+    <div id="titlewrap"><canvas id="title" width="1040" height="80"></canvas></div>
+  </header>
+
+  <div id="info">
+    <div id="infoLine"></div>
+    <div id="infoNote"></div>
+  </div>
+
+  <div id="nokey" hidden>
+    <canvas id="nokeyrule" width="1040" height="2"></canvas>
+    <div id="nokeyBody"></div>
+  </div>
+
+  <main id="main">
+    <canvas id="artframe" width="640" height="640"></canvas>
+    <div id="artwrap">
+      <canvas id="art" width="512" height="512"></canvas>
+      <canvas id="overlay" width="512" height="512"></canvas>
+      <div id="inspect"></div>
+    </div>
+    <section id="theme">
+      <canvas id="themeframe" width="368" height="640"></canvas>
+      <div id="themecontent">
+        <div class="label" id="themeLabel">AI 主题</div>
+        <h2 class="name" id="themeName"></h2>
+        <div class="en" id="themeEn"></div>
+        <canvas id="rule" width="272" height="2"></canvas>
+        <p class="meaning" id="themeMeaning"></p>
+      </div>
+    </section>
+  </main>
+
+  <section id="process">
+    <canvas id="processrule" width="1040" height="2"></canvas>
+    <div id="processinner">
+      <button id="processToggle" type="button">
+        <span id="processLabel">创作过程</span><span class="act" id="processAct">展开</span>
+      </button>
+      <div id="timeline" tabindex="0"></div>
+    </div>
+    <button id="followBtn" type="button" hidden>↓ 回到底部</button>
+  </section>
+
+  <div id="foot"><span class="note" id="footNote"></span><span class="mark" id="footMark"></span></div>
 </div>
-<div class="cards">
-  <div class="card"><h2>当前画布（512×512）</h2><canvas id="canvas-main" width="512" height="512"></canvas></div>
-  <div class="card"><h2>参数示意图</h2><canvas id="paramgrid" width="256" height="256"></canvas></div>
-  <div class="card"><h2>AI 决策过程：思考 + 点击</h2><div id="timeline-box"><div id="timeline"></div><button id="follow-btn" hidden>↓ 回到底部</button></div></div>
-</div>
+
 <script>
 const $ = id => document.getElementById(id);
-// --- SSE 实时推送（主通道） ---
-// agent 端 /events 端点：每个思考 delta 到达即推 reasoning 事件（含轮次与全文），
-// 每次快照即推 state 事件（画布状态全文）。显示速度 = delta 到达速度 = 终端速度。
-// 轮询降为 3s 兜底：EventSource 断线自动重连，重连间隙靠轮询保证最终一致。
-let liveRound = -1, liveText = '';
-let lastState = null;
-let pendingRender = false;
-const es = new EventSource('/events');
-es.addEventListener('reasoning', e => {
-  const d = JSON.parse(e.data);
-  liveRound = d.round;
-  liveText = d.reasoning || '';
-  scheduleRender();
-});
-es.addEventListener('state', e => {
-  lastState = JSON.parse(e.data);
-  scheduleRender();
-});
-function scheduleRender() {
-  // requestAnimationFrame 合并渲染：delta 频率高于 60fps 时只渲染最新状态
-  if (pendingRender) return;
-  pendingRender = true;
-  requestAnimationFrame(() => { pendingRender = false; if (lastState) render(lastState); });
+const q = new URLSearchParams(location.search);
+const bool = v => v === '1' || v === 'true';
+const esc = s => (s || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+// ---------- 视觉选项 ----------
+const S = {
+  info: { coverage: true, clicks: true, model: true, seed: true, reason: true },
+  noteMode: 'under',
+  nokey: true,
+  nokeyText: 'short',
+  line: 'why',
+  masks: [11, 7, 13, 11, 13, 7, 11, 7],
+  expanded: false,
+  autoFollow: true,
+  hover: -1
+};
+
+if (q.has('noteMode')) S.noteMode = q.get('noteMode');
+if (q.has('line')) S.line = q.get('line');
+if (q.has('nokey')) S.nokey = bool(q.get('nokey'));
+if (q.has('nokeyText')) S.nokeyText = q.get('nokeyText');
+if (q.has('expanded')) S.expanded = bool(q.get('expanded'));
+if (q.has('follow')) S.autoFollow = bool(q.get('follow'));
+if (q.has('hover')) S.hover = parseInt(q.get('hover'), 10);
+if (q.has('items')) {
+  const list = q.get('items').split(',');
+  for (const k in S.info) S.info[k] = list.includes(k);
 }
-// --- 智能跟随滚动 ---
-// autoFollow=true：新内容渲染后自动滚到底，看最新不用手动翻。
-// 暂停：向上滚动且距底 >= 40px（PAUSE_DIST）→ 暂停跟随，内容照常追加、不打扰；
-// 恢复：向下滚动且距底 < 150px（RESUME_DIST）→ 恢复跟随（方向感知，避免"内容持续追加、底部是移动靶"时够不到底）；
-// 兜底：暂停时时间线右下角浮现「↓ 回到底部」按钮，点击必回底并恢复跟随。
-const TIMELINE = $('timeline');
-const PAUSE_DIST = 40;    // 距底 >= 此值且向上滚 → 暂停跟随
-const RESUME_DIST = 150;  // 距底 < 此值且向下滚 → 恢复跟随
-let autoFollow = true;
-let lastScrollTop = 0;  // 记录最近一次滚动位置以判断方向；程序化滚动时同步更新，防方向误判
-TIMELINE.addEventListener('scroll', () => {
-  const dist = TIMELINE.scrollHeight - TIMELINE.scrollTop - TIMELINE.clientHeight;
-  const dirDown = TIMELINE.scrollTop > lastScrollTop;
-  lastScrollTop = TIMELINE.scrollTop;
-  if (dirDown) { if (dist < RESUME_DIST) autoFollow = true; }
-  else { if (dist >= PAUSE_DIST) autoFollow = false; }
-  $('follow-btn').hidden = autoFollow;
-});
-function scrollToBottomIfFollow() {
-  if (autoFollow) {
-    TIMELINE.scrollTop = TIMELINE.scrollHeight;
-    lastScrollTop = TIMELINE.scrollTop;
+if (q.has('masks')) {
+  const arr = q.get('masks').split(',').map(v => Math.max(-15, Math.min(15, parseInt(v, 10) || 0)));
+  if (arr.length === 8) S.masks = arr;
+}
+
+const NOTE = '注：模型名为 API 别名，精确版本以提供商文档为准。';
+
+// ---------- 实时状态 ----------
+// 数据源：/events（SSE 主通道）+ /output/state.json、/output/reasoning_live.json（3s 轮询兜底）。
+// 不再有回放数据；页面打开时若 agent 还没启动，显示“等待 Agent 启动”。
+const R = {
+  state: null,
+  grid: Array(64).fill(0),
+  seedIndex: 0,
+  seedValue: 0,
+  seedKnown: false,
+  clicks: [],
+  clicked: new Set(),
+  records: [],
+  round: 0,
+  liveRound: -1,
+  liveText: '',
+  status: 'connecting',
+  model: '',
+  finalReason: '',
+  theme: null,
+  toolCount: 0,
+  sseOpen: false,
+  lastStateAt: 0,
+  lastError: ''
+};
+
+function statusText(st = R.status) {
+  if (st === 'no_key') return '等待配置 API Key';
+  if (st === 'running') return `运行中 · 第 ${Math.max(1, R.liveRound || R.round)} 轮`;
+  if (st === 'success') return '已完成';
+  if (st === 'incomplete') return '未完成';
+  return '等待 Agent 启动';
+}
+function coverage() { return R.clicked.size; }
+function shortReason(reason) {
+  return (reason || '').replace(/\s*已点击 \d+\/\d+ 个非种子区域。?\s*$/, '').trim();
+}
+function viewReason() {
+  const st = R.status;
+  if (st !== 'success' && st !== 'incomplete') return '';
+  return shortReason(R.finalReason);
+}
+function displayGrid() {
+  if (R.status === 'no_key' || !R.seedKnown) {
+    const g = Array(64).fill(0);
+    if (R.seedKnown) g[R.seedIndex] = R.seedValue;
+    return g;
   }
-  $('follow-btn').hidden = autoFollow;
+  return R.grid;
 }
-$('follow-btn').addEventListener('click', () => {
-  autoFollow = true;
-  TIMELINE.scrollTop = TIMELINE.scrollHeight;
-  lastScrollTop = TIMELINE.scrollTop;
-  $('follow-btn').hidden = true;
-});
-async function refreshLive() {
-  try {
-    const r = await fetch('/output/reasoning_live.json', { cache: 'no-store' });
-    if (!r.ok) { liveRound = -1; liveText = ''; return; }
-    const d = await r.json();
-    liveRound = d.round;
-    liveText = d.reasoning || '';
-  } catch (e) { liveRound = -1; liveText = ''; }
+function finishing(status) {
+  return status === 'success' || status === 'incomplete' || status === 'no_key';
 }
-async function refresh() {
+
+function applyState(s) {
+  if (!s || typeof s !== 'object') return;
+  R.state = s;
+  R.lastStateAt = Date.now();
+  R.status = s.status || 'running';
+  if (Array.isArray(s.grid) && s.grid.length === 64) R.grid = s.grid.slice();
+  if (Number.isInteger(s.seed_index)) { R.seedIndex = s.seed_index; R.seedKnown = true; }
+  if (Number.isInteger(s.seed_value)) { R.seedValue = s.seed_value; R.seedKnown = true; }
+  R.clicks = Array.isArray(s.clicks) ? s.clicks.slice() : [];
+  R.clicked = new Set(R.clicks.map(c => c.index));
+  R.model = s.model || '';
+  R.finalReason = s.final_reason || '';
+  R.theme = (s.theme && s.theme.name) ? s.theme : null;
+  const rounds = Array.isArray(s.rounds) ? s.rounds : [];
+  R.records = rounds.map(r => ({
+    round: r.round,
+    reasoning: r.reasoning || '',
+    content: r.content || '',
+    tools: r.tools || {},
+    calls: r.calls || [],
+    clicks: R.clicks.filter(c => c.round === r.round)
+  }));
+  R.round = R.records.length ? Math.max(...R.records.map(r => r.round)) : 0;
+  R.toolCount = R.records.reduce((n, r) =>
+    n + Object.values(r.tools || {}).reduce((a, b) => a + (Number(b) || 0), 0), 0);
+  // 本轮已经落盘，实时文本不再当“进行中”组显示
+  if (R.liveRound >= 0 && R.records.some(r => r.round === R.liveRound)) {
+    cancelPendingReasoning();
+    R.liveText = '';
+    R.liveRound = -1;
+  }
+  if (finishing(R.status)) {
+    cancelPendingReasoning();
+    R.liveText = '';
+    R.liveRound = -1;
+  }
+  renderAll();
+}
+
+// 流式 delta 最多每帧渲染一次：真实流每秒几十个事件，同步 render 会在用户按 ↑ 后
+// 抢先把 scrollTop 拉回底部，滚动事件还没跑到 autoFollow 就被覆盖（2026-11-25 实测）。
+// 旧页一直用 requestAnimationFrame 合并；新页补上。滚动事件在同一帧的 rAF 之前派发，
+// 用户“向上离开底部”的意图先生效，下一次渲染才不会再拉底。
+let reasoningFrame = 0;
+let pendingReasoning = null;
+
+function cancelPendingReasoning() {
+  if (reasoningFrame) { cancelAnimationFrame(reasoningFrame); reasoningFrame = 0; }
+  pendingReasoning = null;
+}
+
+function applyReasoning(d) {
+  if (!d) return;
+  if (finishing(R.status)) return;  // 结束后到达的迟到 delta 不再显示
+  if (d.round < 0) {
+    cancelPendingReasoning();
+    R.liveRound = -1;
+    R.liveText = '';
+    renderLive();
+    return;
+  }
+  pendingReasoning = d;
+  if (!reasoningFrame) reasoningFrame = requestAnimationFrame(flushReasoning);
+}
+
+function flushReasoning() {
+  reasoningFrame = 0;
+  const d = pendingReasoning;
+  pendingReasoning = null;
+  if (!d || finishing(R.status)) return;
+  applyReasoningNow(d);
+}
+
+function applyReasoningNow(d) {
+  const wasConnecting = R.status === 'connecting';
+  const prevRound = R.liveRound;
+  if (wasConnecting) R.status = 'running';
+  R.liveRound = d.round;
+  R.liveText = d.reasoning || '';
+  if (wasConnecting) renderAll();
+  else {
+    if (prevRound !== d.round) updateInfo();  // 状态行“第 N 轮”跟到新一轮
+    renderLive();
+  }
+}
+
+function schedulePoll() {
+  poll();
+  setInterval(poll, 3000);
+}
+
+async function poll() {
   try {
     const r = await fetch('/output/state.json', { cache: 'no-store' });
-    if (!r.ok) return;
-    const s = await r.json();
-    lastState = s;  // 兜底轮询与 SSE 共用 lastState，页面初始化/重连间隙保证有状态
-    render(s);
-  } catch (e) { /* 服务未就绪 */ }
+    if (r.ok) applyState(await r.json());
+  } catch (e) { /* agent 未启动/服务未就绪 */ }
+  // SSE 是主通道：打开时不轮询 reasoning_live——文件快照可能比 SSE 旧，
+  // 覆盖回来会让文本回退、滚动位置抖动（实测 liveLen 会从 49229 回到 48526）。
+  // 页面初次加载时 poll 先于 connectSSE 执行，仍会取一次实时文件。
+  if (!R.sseOpen) {
+    try {
+      const r = await fetch('/output/reasoning_live.json', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (!R.sseOpen) applyReasoning(d);  // 等 fetch 期间 SSE 可能已连上，别用旧文件盖新流
+      } else if (!R.sseOpen) {
+        applyReasoning({ round: -1, reasoning: '' });
+      }
+    } catch (e) { /* 服务未就绪 */ }
+  }
 }
-function render(s) {
-  const nokey = s.status === 'no_key';
-  $('nokey').style.display = nokey ? '' : 'none';
-  $('status').textContent = nokey
-    ? '状态: 等待配置 DEEPSEEK_API_KEY'
-    : `状态: ${s.status}` + (s.model ? ` · 模型: ${s.model}` : '') +
-      ` · 点击 ${s.clicks.length} 次 · 已覆盖 ${new Set(s.clicks.map(c => c.index)).size}/${s.grid.length - 1} 格` +
-      (s.final_reason ? ` · 结束原因: ${s.final_reason}` : '');
-  $('model-hint').hidden = nokey || !s.model;
-  drawCanvas(s.grid);
-  drawParamGrid(s.grid, s.seed_index);
-  drawTimeline(s);
+
+let es = null;
+function connectSSE() {
+  try { es = new EventSource('/events'); } catch (e) { return; }
+  es.addEventListener('state', e => {
+    try { applyState(JSON.parse(e.data)); } catch (err) { R.lastError = String(err); }
+  });
+  es.addEventListener('reasoning', e => {
+    try { applyReasoning(JSON.parse(e.data)); } catch (err) { R.lastError = String(err); }
+  });
+  es.onopen = () => { R.sseOpen = true; };
+  es.onerror = () => { R.sseOpen = false; };  // 浏览器会自动重连
 }
-function drawCanvas(grid) {
-  // 主画布：用 grid 在 canvas 复刻后端 (dx^dy) & a 渲染（512×512，每区 64×64 像素），无需后端 PNG。
-  // 负值 mask 必须写 -a-1（numpy 语义），不能用 JS 的 ~a（32 位补码，~(-1) 是 -2 而非 0）。
-  const c = $('canvas-main'), ctx = c.getContext('2d');
+
+// ---------- 画布 / 标题 / 框 / 线 ----------
+const LETTERS = {
+  A: [[0,1,1,0,0],[1,0,0,1,0],[1,1,1,1,0],[1,0,0,1,0],[1,0,0,1,0]],
+  E: [[1,1,1,1,0],[1,0,0,0,0],[1,1,1,1,0],[1,0,0,0,0],[1,1,1,1,0]],
+  G: [[1,1,1,1,0],[1,0,0,0,0],[1,0,1,1,0],[1,0,0,1,0],[1,1,1,1,0]],
+  N: [[1,0,0,0,1],[1,1,0,0,1],[1,0,1,0,1],[1,0,0,1,1],[1,0,0,0,1]],
+  O: [[0,1,1,1,0],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[0,1,1,1,0]],
+  R: [[1,1,1,1,0],[1,0,0,1,0],[1,1,1,1,0],[1,0,1,0,0],[1,0,0,1,0]],
+  T: [[1,1,1,1,1],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0]],
+  X: [[1,0,0,0,1],[0,1,0,1,0],[0,0,1,0,0],[0,1,0,1,0],[1,0,0,0,1]]
+};
+const TITLE = ['X', 'O', 'R', 'A', 'G', 'E', 'N', 'T'];
+
+function bounds(shape) {
+  let min = 4, max = 0;
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      if (shape[r][c]) { min = Math.min(min, c); max = Math.max(max, c); }
+    }
+  }
+  return { min, max };
+}
+function titleLayout() {
+  const widths = TITLE.map(ch => {
+    const b = bounds(LETTERS[ch]);
+    return (b.max - b.min + 1) * 16;
+  });
+  const sum = widths.reduce((a, b) => a + b, 0);
+  const target = 1040;
+  const base = Math.floor((target - sum - 80) / 7);
+  const rem = (target - sum - 80) - base * 7;
+  const all = Array.from({ length: 7 }, () => base);
+  for (let i = 0; i < rem; i++) all[i]++;
+  return { widths, sum, gaps: all.slice(0, 6), wordGap: all[6] + 80, total: target };
+}
+function drawTitle() {
+  const L = titleLayout();
+  const c = $('title');
+  c.width = 1040; c.height = 80; c.style.width = '1040px';
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 1040, 80);
+  let x = 0;
+  for (let i = 0; i < 8; i++) {
+    const ch = TITLE[i];
+    const shape = LETTERS[ch];
+    const b = bounds(shape);
+    const w = (b.max - b.min + 1) * 16;
+    const mask = S.masks[i];
+    const m = Math.abs(mask), neg = mask < 0;
+    const img = ctx.createImageData(w, 80);
+    const d = img.data;
+    for (let cy = 0; cy < 5; cy++) {
+      for (let cx = b.min; cx <= b.max; cx++) {
+        if (!shape[cy][cx]) continue;
+        for (let dy = 0; dy < 16; dy++) {
+          for (let dx = 0; dx < 16; dx++) {
+            let one = ((dx ^ dy) & m) !== 0;
+            if (neg) one = !one;
+            if (one) continue;
+            const px = (cx - b.min) * 16 + dx, py = cy * 16 + dy;
+            const j = (py * w + px) * 4;
+            d[j] = d[j + 1] = d[j + 2] = 0;
+            d[j + 3] = 255;
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, x, 0);
+    x += w;
+    if (i < 7) x += (i === 2 ? L.wordGap : L.gaps[i < 2 ? i : i - 1]);
+  }
+}
+function drawArt() {
+  const grid = displayGrid();
+  const c = $('art');
+  const ctx = c.getContext('2d');
   const img = ctx.createImageData(512, 512);
-  const data = img.data;
-  const px = 64;
+  const d = img.data;
   for (let i = 0; i < 64; i++) {
     const a = grid[i];
-    const mask = a >= 0 ? a : -a - 1;
-    const invert = a < 0;
-    const x0 = (i % 8) * px, y0 = ((i / 8) | 0) * px;
-    for (let dy = 0; dy < px; dy++) {
-      for (let dx = 0; dx < px; dx++) {
-        const white = ((dx ^ dy) & mask) !== 0;
-        const v = white !== invert ? 255 : 0;  // a<0 反色
-        const p = ((y0 + dy) * 512 + (x0 + dx)) * 4;
-        data[p] = data[p + 1] = data[p + 2] = v;
-        data[p + 3] = 255;
+    const m = a >= 0 ? a : -a - 1;
+    const inv = a < 0;
+    const bx = (i % 8) * 64, by = ((i / 8) | 0) * 64;
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        let one = ((x ^ y) & m) !== 0;
+        if (inv) one = !one;
+        const v = one ? 255 : 0;
+        const j = ((by + y) * 512 + bx + x) * 4;
+        d[j] = d[j + 1] = d[j + 2] = v;
+        d[j + 3] = 255;
       }
     }
   }
   ctx.putImageData(img, 0, 0);
 }
-// 白像素占比：只取决于 mask 的二进制 1 个数（128 个值暴力遍历校验一致）。原理：每个 dy 行
-// dx^dy 是 0..63 的一个置换，mask 置位的 k 个二进制位约束了 (dx^dy)&mask==0 的数量 = 2^(6-k)；a<0 反色取补。
-function whiteRatio(a) {
-  const m = a >= 0 ? a : -a - 1;
-  let k = 0;
-  for (let t = m; t > 0; t >>= 1) k += t & 1;
-  const base = (64 - (1 << (6 - k))) / 64;
-  return a >= 0 ? base : 1 - base;
-}
-function drawParamGrid(grid, seed) {
-  const c = $('paramgrid'), ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-  const cell = 32;
-  for (let i = 0; i < 64; i++) {
-    const a = grid[i];
-    const x = (i % 8) * cell, y = Math.floor(i / 8) * cell;
-    // 灰度 = 白像素占比，语义自明（亮格=亮图案）；文字黑/白随底明暗，种子边框同理
-    const g = Math.round(whiteRatio(a) * 255);
-    const bright = g > 127;
-    ctx.fillStyle = `rgb(${g},${g},${g})`;
-    ctx.fillRect(x, y, cell, cell);
-    ctx.fillStyle = bright ? '#000' : '#fff';
-    ctx.font = '11px monospace';
-    ctx.fillText(i, x + 3, y + 12);
-    ctx.fillText(a, x + 3, y + 26);
-    if (i === seed) {
-      ctx.strokeStyle = bright ? '#000' : '#fff';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+function frameImage(w, h, bw, mask) {
+  const img = new ImageData(w, h);
+  const d = img.data;
+  const m = Math.abs(mask), neg = mask < 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const inBorder = x < bw || y < bw || x >= w - bw || y >= h - bw;
+      let black = false;
+      if (inBorder) {
+        let one = ((x ^ y) & m) !== 0;
+        if (neg) one = !one;
+        black = !one;
+      }
+      const j = (y * w + x) * 4;
+      d[j] = d[j + 1] = d[j + 2] = black ? 0 : 255;
+      d[j + 3] = 255;
     }
   }
+  return img;
 }
-function timelineModel(s) {
-  // 时间线数据源 = state.rounds（每轮一条：思考 + 点击轨迹 + 模型正文）；
-  // 渲染顺序 = 真实发生的顺序：思考（流式）→ 点击轨迹 → 模型正文。
-  // 不再从 clicks[].reasoning 取思考：只查看/只评估/只输出总结的轮次没有点击，
-  // 那条通道会让这些轮的思考在界面上静默消失（2026-10-17 修复）。
-  // 兼容旧 state.json（clicks 里带 reasoning、无 rounds）：由 clicks 回退重建分组。
-  const clicks = s.clicks || [];
-  const rounds = s.rounds || [];
-  const byRound = new Map();
-  const blank = r => ({ round: r, reasoning: '', content: '', calls: [], tools: {}, clicks: [] });
-  for (const r of rounds) {
-    byRound.set(r.round, { round: r.round, reasoning: r.reasoning || '', content: r.content || '',
-                           calls: r.calls || [], tools: r.tools || {}, clicks: [] });
-  }
-  if (!rounds.length) {  // 旧格式回退：思考挂在 clicks 上
-    for (const c of clicks) {
-      if (!byRound.has(c.round)) byRound.set(c.round, Object.assign(blank(c.round), { reasoning: c.reasoning || '' }));
-      byRound.get(c.round).clicks.push(c);
+function drawFrame(id, w, h, bw, mask) {
+  const c = $(id);
+  c.width = w; c.height = h;
+  c.getContext('2d').putImageData(frameImage(w, h, bw, mask), 0, 0);
+}
+function drawRuleLine(id, w, h, mask) {
+  const c = $(id);
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (((x ^ y) & mask) !== 0) continue;
+      const j = (y * w + x) * 4;
+      d[j] = d[j + 1] = d[j + 2] = 0;
+      d[j + 3] = 255;
     }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+function xorRuleSVG(mask, w = 16, h = 1) {
+  let rects = '';
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (((x ^ y) & mask) === 0) rects += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" shape-rendering="crispEdges"><g fill="black">${rects}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+function initStatic() {
+  document.documentElement.style.setProperty('--xor-rule-12', xorRuleSVG(12));
+  document.documentElement.style.setProperty('--xor-rule-12v', xorRuleSVG(12, 1, 16));
+  drawTitle();
+  drawFrame('artframe', 640, 640, 16, 7);
+  drawFrame('themeframe', 368, 640, 16, 7);
+  drawRuleLine('rule', 272, 2, 7);
+  drawRuleLine('processrule', 1040, 2, 7);
+  drawRuleLine('nokeyrule', 1040, 2, 7);
+}
+
+// ---------- 信息 / 备注 / 无密钥 ----------
+function updateInfo() {
+  const st = R.status;
+  const items = [['state', '状态', statusText(st)]];
+  if (S.info.coverage) items.push(['coverage', '覆盖', `${st === 'no_key' ? 0 : coverage()} / 63`]);
+  if (S.info.clicks) items.push(['clicks', '点击', `${st === 'no_key' ? 0 : R.clicks.length} 次`]);
+  if (S.info.model && st !== 'no_key' && st !== 'connecting' && R.model) {
+    const star = S.noteMode === 'bottom' ? '*' : '';
+    items.push(['model', '模型', R.model + star]);
+  }
+  if (S.info.seed) items.push(['seed', '种子', R.seedKnown ? `#${R.seedIndex} = ${R.seedValue}` : '—']);
+  const reason = viewReason();
+  if (S.info.reason && reason) items.push(['reason', '结束原因', reason]);
+  $('infoLine').innerHTML = items.map(([key, k, v]) =>
+    `<span class="item${key === 'reason' ? ' long' : ''}"><span class="k">${k}</span><span class="v">${esc(v)}</span></span>`
+  ).join('');
+}
+function updateNote() {
+  const show = R.status !== 'no_key' && R.status !== 'connecting' && S.info.model && R.model && S.noteMode !== 'none';
+  $('infoNote').style.display = show && S.noteMode === 'under' ? '' : 'none';
+  $('infoNote').textContent = NOTE;
+  $('foot').style.display = show && S.noteMode === 'bottom' ? 'flex' : 'none';
+  $('footNote').textContent = show && S.noteMode === 'bottom' ? NOTE : '';
+  $('footMark').textContent = '';
+}
+function updateNokey() {
+  const show = R.status === 'no_key' && S.nokey;
+  $('nokey').hidden = !show;
+  if (!show) return;
+  if (S.nokeyText === 'short') {
+    $('nokeyBody').innerHTML = '<div class="short">复制 <code>env.example</code> 为 <code>.env</code> 并填入 API Key，保存后自动开始。</div>';
   } else {
-    for (const c of clicks) {
-      if (!byRound.has(c.round)) byRound.set(c.round, blank(c.round));
-      byRound.get(c.round).clicks.push(c);
-    }
+    $('nokeyBody').innerHTML =
+      '<div class="h">等待配置 API Key</div>' +
+      '<div class="sub">画布保持初始状态，agent 尚未开始。</div>' +
+      '<div class="steps">① 在项目目录执行 <code>copy env.example .env</code><br>' +
+      '② 编辑 <code>.env</code>，填入 DEEPSEEK_API_KEY 并保存<br>' +
+      '③ 本页会自动检测密钥并开始运行，无需重启程序</div>';
   }
-  const items = [...byRound.values()];
-  // 进行中的轮（思考正在流式到达、该轮记录还没落盘）：把实时全文并进**同一轮**那一组，
-  // 不新开一组——否则会出现两个「第 N 轮」小标题，且后到的点击组把思考与点击割开，
-  // 点击行看起来"夹在中间"（2026-10-17 用户实测：流式过程中老问题复现）。
-  const maxRecorded = rounds.length ? Math.max(...rounds.map(r => r.round)) : -1;
-  const maxSeen = items.length ? Math.max(...items.map(g => g.round)) : -1;
-  const liveGroup = items.find(g => g.round === liveRound);
-  if (liveGroup && liveRound > maxRecorded) {
-    liveGroup.reasoning = liveText;  // 本轮流式进行中：实时全文覆盖显示
-    liveGroup.live = true;
-  } else if (!liveGroup && liveText && liveRound > maxSeen) {
-    items.push({ round: liveRound, reasoning: liveText, content: '', calls: [], tools: {},
-                 clicks: [], live: true });
-  }
-  items.sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
-  // 不截断历史轮次：信息可见优先于渲染量（卡内可滚动、可翻到底）。
-  // 曾硬编码只渲染最新 20 组，`--rounds 30` 时前 10 轮会再次无声消失。
-  return items;
 }
+
+// ---------- 主题卡 ----------
+function themeView() {
+  const st = R.status;
+  if (st === 'no_key' || st === 'connecting') {
+    return { kind: 'idle', name: '等待开始', en: '', meaning: '' };
+  }
+  if (R.theme) return Object.assign({ kind: 'parsed' }, R.theme);
+  if (st === 'success' || st === 'incomplete') {
+    return { kind: 'fallback', name: '主题不可用', en: '', meaning: '最终总结没有给出可解析的主题；原文见下方创作过程。' };
+  }
+  return { kind: 'working', name: '创作中', en: 'WORKING', meaning: '' };
+}
+function updateTheme() {
+  const t = themeView();
+  document.body.classList.toggle('theme-working', t.kind === 'working');
+  document.body.classList.toggle('theme-fallback', t.kind === 'fallback');
+  document.body.classList.toggle('theme-idle', t.kind === 'idle');
+  $('themeLabel').textContent = t.kind === 'fallback' ? 'AI 主题未解析' : 'AI 主题';
+  $('themeName').textContent = t.name;
+  $('themeEn').textContent = t.en || '';
+  $('themeEn').hidden = !t.en;
+  $('themeMeaning').textContent = t.meaning || '';
+  $('themeMeaning').hidden = !t.meaning;
+}
+
+// ---------- 过程面板 ----------
+let lastSig = '';
+let liveWhyEl = null;
+let lastScrollTop = 0;
+/* 暂停跟随只看“是否向上离开了底部”，不再要求离底 40px：
+   内容刚好多出不到 40px 时，上滚最多只能离底十几像素，旧阈值永远触发不了暂停，
+   下一次渲染又把 scrollTop 按回底部，方向键就会反复振荡。2px 只用于吸收小数/舍入。 */
+const PAUSE_DIST = 2;
+const RESUME_DIST = 150;
+
 function toolBrief(tools) {
-  // 组头的"这轮做了什么"概览（如「设定×16」）；每次调用的参数与结果按顺序排在下面
   const order = ['view_region', 'evaluate', 'set_region'];
   const names = { set_region: '设定', view_region: '查看', evaluate: '评估' };
-  const keys = order.filter(k => (tools || {})[k])
-    .concat(Object.keys(tools || {}).filter(k => !order.includes(k)));
+  const keys = order.filter(k => (tools || {})[k]).concat(Object.keys(tools || {}).filter(k => !order.includes(k)));
   return keys.map(k => `${names[k] || k}×${tools[k]}`).join(' ');
 }
-function groupHead(g, isLive) {
-  // 标题一行给全"这轮做了什么"：格数 + 工具调用次数（如「15 格 · 设定×15」「评估×1」）
+function groupHead(g) {
   const n = g.clicks.length;
-  const brief = toolBrief(g.tools);
-  const stats = [n ? `${n} 格` : '', brief].filter(Boolean).join(' · ');
-  return `第 ${g.round ?? '?'} 轮` + (stats ? ` · ${stats}` : '') + (isLive ? ' · 思考中…' : '');
+  const stats = [n ? `${n} 格` : '', toolBrief(g.tools)].filter(Boolean).join(' · ');
+  return `第 ${g.round ?? '?'} 轮` + (stats ? ` · ${stats}` : '') + (g.live ? ' · 思考中…' : '');
 }
-let liveWhyEl = null;  // 进行中轮次的思考节点：delta 到达只更新该节点文本，不整体重绘时间线
+function timelineItems() {
+  if (R.status === 'no_key') return [];
+  const items = R.records.map(r => Object.assign({}, r));
+  if (R.liveRound >= 0 && R.liveText && !items.some(r => r.round === R.liveRound)) {
+    items.push({
+      round: R.liveRound,
+      reasoning: R.liveText,
+      content: '',
+      tools: {},
+      calls: [],
+      clicks: R.clicks.filter(c => c.round === R.liveRound),
+      live: true
+    });
+  }
+  items.sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
+  return items;
+}
 function renderGroups(items) {
-  // 每轮按时间顺序：思考 → 点击轨迹（紧凑一行）→ 模型正文。
-  // **不展开工具调用与结果**（如「评估进度 → 已设定 0/63 …」）：人类读者要的是轨迹，
-  // 完整参数与结果留在 output/<运行ID>/state.json 的 rounds[].calls 里，按需查看。
   return items.map(g => {
     const cells = g.clicks.length
       ? '<div class="cells">' + g.clicks.map(c =>
           `#${c.index}→<b>${c.value}</b><span class="prev">(原${c.prev})</span>`).join(' ') + '</div>'
       : '';
     return '<div class="group">' +
-      `<div class="ghead">${groupHead(g, !!g.live)}</div>` +
+      `<div class="ghead">${groupHead(g)}</div>` +
       (g.reasoning ? `<div class="why"${g.live ? ' id="live-why"' : ''}>${esc(g.reasoning)}</div>` : '') +
       cells +
       (g.content ? `<div class="answer">${esc(g.content)}</div>` : '') +
       '</div>';
   }).join('');
 }
-let lastSig = '';  // 时间线结构签名：相同则只做定点文本更新（见 drawTimeline）
-function drawTimeline(s) {
-  // 结构签名刻意不含「进行中轮次」的思考长度：流式期间签名不变 → 不重建 DOM，
-  // 只把最新全文写进 #live-why 文本节点。轮次落盘/新点击/新轮次出现才重建。
-  const items = timelineModel(s);
-  const sig = JSON.stringify(items.map(g => [g.round, g.live ? -1 : g.reasoning.length,
-                                             g.content.length, g.clicks.length, g.live, toolBrief(g.tools)]));
+function emptyText() {
+  if (R.status === 'no_key') return '等待配置 API Key';
+  if (R.status === 'connecting') return '等待 Agent 启动…';
+  if (R.status === 'running') return '等待第 1 轮思考…';
+  return '暂无数据';
+}
+function renderProcess() {
+  const noData = R.status === 'no_key' || R.status === 'connecting';
+  const rounds = noData ? 0 : Math.max(R.round, R.liveRound || 0);
+  const clicks = noData ? 0 : R.clicks.length;
+  let tag = '';
+  if (R.status === 'running') {
+    if (R.liveText) tag = ' · 思考中…';
+    else if (R.sseOpen) tag = ' · 已连接';
+    else tag = ' · 等待连接';
+  }
+  $('processLabel').textContent = `创作过程 · ${rounds} 轮 · ${clicks} 次点击` + tag;
+  $('processAct').textContent = S.expanded ? '收起' : '展开';
+  $('process').classList.toggle('open', S.expanded);
+  $('process').style.height = (S.expanded ? 420 : 36) + 'px';
+  $('timeline').style.display = S.expanded ? 'block' : 'none';
+
+  const items = timelineItems();
+  const sig = JSON.stringify(items.map(g => [
+    g.round,
+    g.live ? (g.reasoning ? -1 : -2) : g.reasoning.length,
+    g.content.length,
+    g.clicks.length,
+    g.live,
+    toolBrief(g.tools)
+  ]));
   if (sig !== lastSig) {
     lastSig = sig;
-    TIMELINE.innerHTML = renderGroups(items) || '<div style="color:#888">暂无数据</div>';
+    $('timeline').innerHTML = renderGroups(items) || `<div class="empty">${emptyText()}</div>`;
     liveWhyEl = $('live-why');
   } else {
     const live = items.find(g => g.live);
-    if (live && liveWhyEl && liveWhyEl.textContent !== live.reasoning) {
-      liveWhyEl.textContent = live.reasoning;  // 显示速度 = delta 到达速度 = 终端速度
-    }
+    if (live && liveWhyEl && liveWhyEl.textContent !== live.reasoning) liveWhyEl.textContent = live.reasoning;
   }
-  scrollToBottomIfFollow();  // 新内容渲染后：在底部则跟随到底，翻历史则保持不动
+  if (S.autoFollow) scrollBottom();
+  else updateFollowBtn();
 }
-function esc(s) {
-  return (s || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+function scrollBottom() {
+  const tl = $('timeline');
+  if (!tl.clientHeight) return;
+  tl.scrollTop = tl.scrollHeight;
+  lastScrollTop = tl.scrollTop;
+  updateFollowBtn();
 }
-async function tick() {
-  await refreshLive();  // 兜底轮询思考：SSE 断线重连间隙的最终一致
-  await refresh();
+function updateFollowBtn() {
+  const tl = $('timeline');
+  const show = S.expanded && !S.autoFollow && tl.scrollHeight > tl.clientHeight + 2;
+  $('followBtn').hidden = !show;
 }
-setInterval(tick, 3000);  // 兜底低频轮询（SSE 为主通道，实时推送；断线重连间隙靠它兜底）
-tick();  // 页面初始加载拉一次全量（SSE 无历史事件）
+/* 用户一有“向上看历史”的输入就立刻暂停跟随，不等 scroll 事件：
+   流式渲染和用户滚动可能在同一帧竞争，scroll 事件晚到就会被下一次 scrollBottom 覆盖。
+   滚轮/方向键意图是确定的；拖动滚动条、触摸仍交给 scroll 事件兜底。 */
+function pauseFollow() {
+  if (!S.autoFollow) return;
+  S.autoFollow = false;
+  updateFollowBtn();
+}
+// ---------- 参数提示 ----------
+let lastRegion = -1;
+function regionAt(x, y) {
+  if (x < 0 || y < 0 || x >= 512 || y >= 512) return -1;
+  return ((y / 64) | 0) * 8 + ((x / 64) | 0);
+}
+function clearInspector() {
+  $('overlay').getContext('2d').clearRect(0, 0, 512, 512);
+  $('inspect').style.display = 'none';
+  lastRegion = -1;
+}
+function drawOutline(ctx, i) {
+  const x = (i % 8) * 64, y = ((i / 8) | 0) * 64;
+  ctx.clearRect(0, 0, 512, 512);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x - 1, y - 1, 66, 1); ctx.fillRect(x - 1, y + 64, 66, 1);
+  ctx.fillRect(x - 1, y - 1, 1, 66); ctx.fillRect(x + 64, y - 1, 1, 66);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(x, y, 64, 1); ctx.fillRect(x, y + 63, 64, 1);
+  ctx.fillRect(x, y, 1, 64); ctx.fillRect(x + 63, y, 1, 64);
+}
+function placeOverlay(el, x, y, w, h) {
+  let left = x + 16, top = y + 16;
+  if (left + w > 512) left = x - w - 16;
+  if (top + h > 512) top = y - h - 16;
+  el.style.left = Math.max(0, left) + 'px';
+  el.style.top = Math.max(0, top) + 'px';
+}
+function showRegion(i, x, y) {
+  if (i < 0 || i > 63) { clearInspector(); return; }
+  const ctx = $('overlay').getContext('2d');
+  if (i !== lastRegion) { lastRegion = i; drawOutline(ctx, i); }
+  const val = displayGrid()[i];
+  let txt = `#${i}  a=${val}`;
+  if (R.seedKnown && i === R.seedIndex) txt += '  · 种子';
+  else if (R.status !== 'no_key' && R.status !== 'connecting' && !R.clicked.has(i)) txt += '  · 未设定';
+  const el = $('inspect');
+  el.textContent = txt;
+  el.style.display = 'block';
+  placeOverlay(el, x, y, el.offsetWidth, el.offsetHeight);
+}
+
+// ---------- 汇总渲染 ----------
+function renderAll() {
+  document.body.classList.toggle('line-why', S.line === 'why');
+  document.body.classList.toggle('line-answer', S.line === 'answer');
+  document.body.classList.toggle('line-none', S.line === 'none');
+  drawArt();
+  updateInfo();
+  updateNokey();
+  updateTheme();
+  updateNote();
+  renderProcess();
+  if (S.hover >= 0 && S.hover < 64) {
+    const i = S.hover;
+    showRegion(i, (i % 8) * 64 + 32, ((i / 8) | 0) * 64 + 32);
+  } else {
+    clearInspector();
+  }
+}
+function renderLive() {
+  renderProcess();
+}
+
+// ---------- 控件 ----------
+function buildControls() {
+  $('processToggle').addEventListener('click', () => {
+    S.expanded = !S.expanded;
+    renderProcess();
+    // #timeline 可聚焦，展开后立即获得焦点：方向键才会滚它而不是滚整页
+    if (S.expanded) $('timeline').focus({ preventScroll: true });
+  });
+  $('followBtn').addEventListener('click', () => {
+    S.autoFollow = true;
+    scrollBottom();
+  });
+
+  const art = $('art');
+  art.addEventListener('mousemove', e => {
+    const r = art.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const i = regionAt(x, y);
+    if (i < 0) { clearInspector(); return; }
+    showRegion(i, x, y);
+  });
+  art.addEventListener('mouseleave', clearInspector);
+
+  $('timeline').addEventListener('scroll', () => {
+    const tl = $('timeline');
+    const dist = tl.scrollHeight - tl.scrollTop - tl.clientHeight;
+    const dirDown = tl.scrollTop > lastScrollTop;
+    lastScrollTop = tl.scrollTop;
+    if (dirDown) {
+      if (dist < RESUME_DIST) S.autoFollow = true;
+    } else if (dist >= PAUSE_DIST) {
+      S.autoFollow = false;
+    }
+    updateFollowBtn();
+  });
+
+  const tl = $('timeline');
+  tl.addEventListener('wheel', e => { if (e.deltaY < 0) pauseFollow(); }, { passive: true });
+  tl.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home') pauseFollow();
+  });
+}
+
+// ---------- 启动 ----------
+buildControls();
+initStatic();
+renderAll();
+schedulePoll();
+connectSSE();
+
 </script>
 </body>
 </html>

@@ -11,6 +11,18 @@
 | numpy | 1.24 | BSD-3-Clause | 像素级渲染计算 |
 | pillow | 10.0 | HPND | 画布渲染图存档（state.png，后台离线查看） |
 
+## 字体资产（web/fonts）
+
+`web/index.html` 随项目打包的字体，不依赖系统字体或 CDN：
+
+| 字体 | 文件 | 许可证 | 用途 |
+|---|---|---|---|
+| Fusion Pixel 12px Mono zh-Hans | `web/fonts/fusion-pixel-12px-mono-zh-hans.woff2` | OFL-1.1（无 Reserved Font Name） | 主题名、过程标题 |
+| IBM Plex Sans SC Regular | `web/fonts/plex/IBMPlexSansSC-Regular.woff2` | OFL-1.1（Reserved Font Name “Plex”） | 正文、备注、主题含义 |
+| IBM Plex Mono Regular | `web/fonts/plex/IBMPlexMono-Regular.woff2` | OFL-1.1（Reserved Font Name “Plex”） | 信息值、数字、主题英文 |
+
+合计约 4.33 MiB；许可证全文见 `web/fonts/` 下的 `OFL-*.txt`。分发时保留版权声明和 OFL 全文。Plex 两款由 TTF 无损转成 woff2（构建期用 `fonttools[woff]`，运行时不依赖；原 TTF 留在 `references/fonts/plex/`）。纯格式转换不算 OFL 修改，无需改名；子集化或裁剪字形才需改名。
+
 ## 传递依赖
 
 openai 会拉入传递依赖（anyio、certifi、distro、h11、httpcore、httpx、idna、jiter、pydantic、pydantic-core、sniffio、tqdm、typing-extensions 等），许可证全为宽松（MIT / Apache-2.0 / BSD-3-Clause / PSF-2.0）或文件级弱 copyleft（MPL-2.0：certifi、tqdm）。版本以实际安装为准（`pip show <包>` 或 PyPI）。
