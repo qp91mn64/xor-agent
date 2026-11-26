@@ -11,6 +11,9 @@ set_region 点击的轮次（只查看/只评估/只输出总结）同样留档*
 
 样例文件可有多份（tests/example_data*.txt，如 example_data.txt、example_data_2.txt），
 启动时列出可选清单；不带 --data 默认回放 example_data.txt（向后兼容旧用法）。
+样例共三份，都是 2026-11-27 的真实运行（正/负种子、单/多轮正文），均带主题抬头；
+回放结束会解析并写入 state.theme（与真实 agent 一致）。旧的无主题/失败样例已删除，
+它们只适合旧代码。
 
 回放速度 = 日志时间戳倒推的真实速度：事件间隔按日志 [时间戳] 差值推进；每轮思考
 在「本轮请求耗时 Ns」内均匀流式流出（模型思考发生在 API 请求期间）。speed=1 即
@@ -54,6 +57,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)  # 脚本位于 tests/ 子目录：先让项目根可导入，再 import agent 等
 
 import agent
+import theme
 import tools
 import xor_world
 
@@ -109,7 +113,9 @@ THINK_RE = re.compile(r"^模型思考: (.*)$")
 OUTPUT_RE = re.compile(r"^模型输出: (.*)$")
 TOOL_RE = re.compile(r"^模型调用工具: (\w+) args=(.*)$")
 FINISH_RE = re.compile(r"^(成功|失败)：(.+)$")
-STATS_RE = re.compile(r"^统计：循环 (\d+) 次，工具调用 (\d+) 次，成功点击 (\d+) 次。$")
+STATS_RE = re.compile(
+    r"^统计：循环 (\d+) 次，工具调用 (\d+) 次，成功点击 (\d+) 次(?:（其中重复调整 \d+ 次）)?。$"
+)
 
 
 def parse_log(path):
@@ -285,6 +291,10 @@ def replay(events, meta, speed=1.0, port=8765, no_open=False, exit_after=False,
         prev_ts = ev["ts"]
 
         if kind == "round":
+            # 新一轮开始 = 上一轮已结束：立即落盘上一轮（与真实主循环 record_round 对齐）。
+            # 只等 output 事件会漏掉“没有正文、只有思考/点击”的轮次（2026-11-27 回放实测：
+            # 5 轮样例只剩第 5 轮），时间线会静默丢失前几轮的思考。
+            record_cur_round()
             cur_round = ev["round"]
             print(f"\n--- 第 {cur_round} 次循环 ---", flush=True)
         elif kind == "tool":
@@ -305,6 +315,15 @@ def replay(events, meta, speed=1.0, port=8765, no_open=False, exit_after=False,
         elif kind == "finish":
             xor_world.state["status"] = "success" if ev["ok"] else "incomplete"
             xor_world.state["final_reason"] = ev["reason"]
+            # 与真实 agent 一致：成功时从最终总结解析主题（回放不补录、不调 API；
+            # 样例没有主题抬头就保持“主题不可用”，让页面走 fallback）
+            if ev["ok"] and round_content:
+                final_round = max(round_content)
+                parsed = theme.parse_theme(round_content[final_round])
+                if parsed:
+                    xor_world.state["theme"] = parsed
+                    print(f"主题: {parsed['name']}｜{parsed['en'] or '无'}｜{parsed['meaning'] or '（无）'}",
+                          flush=True)
             print(f"\n结果: {ev['reason']}", flush=True)
         elif kind == "stats":
             print(f"统计(日志): 循环 {ev['loops']} 次，工具调用 {ev['tool_calls']} 次，成功点击 {ev['clicks']} 次",

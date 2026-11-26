@@ -15,8 +15,9 @@
 模型正文（末轮的最终总结）则没有任何通往网页的通路。修复后 `state.rounds` 是每轮
 决策的唯一权威来源，本脚本用于回归"数据在 → 界面上确实有"。
 
-复刻 web/index.html 里时间线的渲染口径（与前端同一套规则，见文件内 `_timeline_items`
-与 `render_groups` 的注释），用真实 `output/<运行ID>/state.json` 断言：
+复刻 web/index.html（2026-11-27 起为新白底页，旧页已删除）里时间线的渲染口径（与前端
+同一套规则，见文件内 `_timeline_items` 与 `render_groups` 的注释），用真实
+`output/<运行ID>/state.json` 断言：
 
 1. index.html 仍提供时间线所需的函数，且没有把历史轮次截断的写法；
 2. 每一轮的思考全文都出现在时间线 HTML 里（逐字比对，含 HTML 转义）；
@@ -46,7 +47,9 @@ except (AttributeError, OSError):
     pass
 
 # 时间线所需的前端函数（缺一即前端结构变了，本脚本的镜像口径需同步复核）
-REQUIRED_FUNCS = ("esc", "timelineModel", "toolBrief", "groupHead", "renderGroups", "drawTimeline")
+# 2026-11-27：新白底页取代旧页，时间线口径改为 timelineItems + renderGroups（旧页
+# 的 timelineModel/drawTimeline 已不存在）。
+REQUIRED_FUNCS = ("esc", "timelineItems", "toolBrief", "groupHead", "renderGroups")
 
 # 工具显示名与顺序（与前端 toolBrief 一致）
 TOOL_ORDER = ("view_region", "evaluate", "set_region")
@@ -73,76 +76,81 @@ def tool_brief(tools):
 
 
 def group_head(g):
-    """复刻前端 groupHead（不带进行中轮的「思考中…」标记）"""
+    """复刻前端 groupHead；进行中轮次带「思考中…」标记（新页 timelineItems 的 live 组）"""
     n = len(g["clicks"])
     stats = " · ".join(x for x in [(f"{n} 格" if n else ""), tool_brief(g["tools"])] if x)
-    return f"第 {g['round']} 轮" + (f" · {stats}" if stats else "")
+    head = f"第 {g['round']} 轮" + (f" · {stats}" if stats else "")
+    return head + (" · 思考中…" if g.get("live") else "")
 
 
 def click_line(clicks):
-    """复刻前端点击轨迹行：#index→value(原prev)，同一轮内按点击顺序空格相连"""
-    return " ".join(f"#{c['index']}→{c['value']}(原{c['prev']})" for c in clicks)
+    """复刻前端点击轨迹行：#index→<b>value</b><span class="prev">(原prev)</span>，同一轮内空格相连"""
+    return " ".join(
+        f'#{c["index"]}→<b>{c["value"]}</b><span class="prev">(原{c["prev"]})</span>' for c in clicks
+    )
 
 
 def render_groups(items):
-    """复刻前端 renderGroups 的可见内容：每轮 = 组头 → 思考 → 点击轨迹行 → 模型正文。
+    """复刻前端 renderGroups 的 HTML：每轮 = 组头 → 思考 → 点击轨迹行 → 模型正文。
 
-    返回 (整页可见文本, 每轮点击行文本列表)；**不渲染工具调用与结果**（人类读者只看轨迹，
+    返回 (整页 HTML, 每轮点击行 HTML 列表)；**不渲染工具调用与结果**（人类读者只看轨迹，
     完整 calls 留在 state.json），故本函数刻意不引用 g["calls"] 的内容。
     """
     parts = []
     per_round_clicks = []
     for g in items:
-        parts.append(group_head(g))
-        if g["reasoning"]:
-            parts.append(js_escape(g["reasoning"]))
-        line = click_line(g["clicks"])
-        if line:
-            parts.append(line)
-        per_round_clicks.append(line)
-        if g["content"]:
-            parts.append(js_escape(g["content"]))
+        cells = click_line(g["clicks"])
+        per_round_clicks.append(cells)
+        parts.append(
+            '<div class="group">'
+            + f'<div class="ghead">{group_head(g)}</div>'
+            + (f'<div class="why">{js_escape(g["reasoning"])}</div>' if g["reasoning"] else "")
+            + (f'<div class="cells">{cells}</div>' if cells else "")
+            + (f'<div class="answer">{js_escape(g["content"])}</div>' if g["content"] else "")
+            + "</div>"
+        )
     return "\n".join(parts), per_round_clicks
 
 
 def _timeline_items(state, live_round=-1, live_text=""):
-    """复刻前端 timelineModel：以 state.rounds 为准，clicks 归入所属轮次；旧格式回退 clicks 分组。
+    """复刻前端 timelineItems：以 state.rounds 为准，点击按 round 归入所属轮次。
 
-    live_round/live_text 模拟"该轮思考正在流式到达"：实时全文并进同一轮那一组（不新开一组，
-    否则会出现两个「第 N 轮」标题、点击行夹在中间——2026-10-17 用户实测的 bug）。
+    live_round/live_text 模拟“该轮思考正在流式到达、尚未落盘”：追加一组带 live 标记，
+    组内点击取同轮 clicks（2026-10-17 的 bug 是思考与点击各成一组，出现两个「第 N 轮」）。
     返回按 round 升序的分组列表（每组含 round/reasoning/content/calls/tools/clicks/live）。
     """
     clicks = state.get("clicks") or []
     rounds = state.get("rounds") or []
-    by_round = {}
-    order = []
+    items = []
     for r in rounds:
-        by_round[r["round"]] = {"round": r["round"], "reasoning": r.get("reasoning") or "",
-                                "content": r.get("content") or "", "calls": r.get("calls") or [],
-                                "tools": r.get("tools") or {}, "clicks": []}
-        order.append(r["round"])
-    if not rounds:  # 旧格式：无 rounds，思考挂在 clicks 上
+        items.append({
+            "round": r["round"],
+            "reasoning": r.get("reasoning") or "",
+            "content": r.get("content") or "",
+            "tools": r.get("tools") or {},
+            "calls": r.get("calls") or [],
+            "clicks": [c for c in clicks if c.get("round") == r["round"]],
+        })
+    if not rounds:  # 旧格式：无 rounds，思考挂在 clicks 上（新页不再支持，保留以便检查旧存档）
+        by_round = {}
+        order = []
         for c in clicks:
             if c["round"] not in by_round:
                 by_round[c["round"]] = {"round": c["round"], "reasoning": c.get("reasoning") or "",
                                         "content": "", "calls": [], "tools": {}, "clicks": []}
                 order.append(c["round"])
-    for c in clicks:
-        if c["round"] not in by_round:
-            by_round[c["round"]] = {"round": c["round"], "reasoning": "", "content": "",
-                                    "calls": [], "tools": {}, "clicks": []}
-            order.append(c["round"])
-        by_round[c["round"]]["clicks"].append(c)
-    items = [by_round[r] for r in sorted(order)]
-    max_recorded = max((r["round"] for r in rounds), default=-1)
-    max_seen = max((g["round"] for g in items), default=-1)
-    live_group = next((g for g in items if g["round"] == live_round), None)
-    if live_group and live_round > max_recorded:
-        live_group["reasoning"] = live_text
-        live_group["live"] = True
-    elif live_group is None and live_text and live_round > max_seen:
-        items.append({"round": live_round, "reasoning": live_text, "content": "", "calls": [],
-                      "tools": {}, "clicks": [], "live": True})
+            by_round[c["round"]]["clicks"].append(c)
+        items = [by_round[r] for r in sorted(order)]
+    if live_round >= 0 and live_text and not any(g["round"] == live_round for g in items):
+        items.append({
+            "round": live_round,
+            "reasoning": live_text,
+            "content": "",
+            "tools": {},
+            "calls": [],
+            "clicks": [c for c in clicks if c.get("round") == live_round],
+            "live": True,
+        })
     items.sort(key=lambda g: g["round"])
     return items
 
@@ -313,18 +321,26 @@ def main():
     html = load_page()
     note = print
 
-    # index.html 结构前置检查：函数齐全 + 没有"只渲染最新 N 组"的截断
+    # index.html 结构前置检查：函数齐全 + 渲染入口仍在 + 没有"只渲染最新 N 组"的截断
     for fn in REQUIRED_FUNCS:
-        assert f"function {fn}(" in html, f"index.html 缺少时间线函数 {fn}（本脚本的口径需同步复核）"
+        # esc 是新页里的箭头函数（const esc = s => ...），其余是 function 声明
+        ok = ("const esc =" in html or "function esc(" in html) if fn == "esc" \
+            else f"function {fn}(" in html
+        assert ok, f"index.html 缺少时间线函数 {fn}（本脚本的口径需同步复核）"
+    assert "$('timeline').innerHTML = renderGroups(items)" in html, \
+        "index.html 的 renderProcess 不再把 renderGroups(items) 写进 #timeline（本脚本的口径需同步复核）"
     assert ".slice(-20)" not in html and "slice(-20)" not in html, \
         "index.html 又出现了只渲染最新 N 组的截断（历史轮次会静默消失）"
-    note(f"index.html 结构 OK：时间线函数齐全（{', '.join(REQUIRED_FUNCS)}），无历史轮次截断")
+    note(f"index.html 结构 OK：时间线函数齐全（{', '.join(REQUIRED_FUNCS)}），"
+         "renderGroups 仍写入 #timeline，无历史轮次截断")
     fail_live = check_live_merge(note)   # 流式进行中的状态（不需要 state.json）
 
     args = sys.argv[1:]
     if not args:
         out_root = os.path.join(BASE_DIR, "output")
-        runs = sorted(d for d in os.listdir(out_root) if os.path.isdir(os.path.join(out_root, d))) \
+        # 只认可“运行目录”（含 state.json 的子目录）：output/ 下还有截图对比、探针等临时产物
+        runs = sorted(d for d in os.listdir(out_root)
+                      if os.path.isfile(os.path.join(out_root, d, "state.json"))) \
             if os.path.isdir(out_root) else []
         if not runs:
             raise SystemExit("output/ 下没有任何运行目录；先跑 `python tests/sim_agent.py --speed 100 --no-open --exit`，"

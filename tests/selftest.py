@@ -181,11 +181,16 @@ def test_sample_data():
         assert sum(1 for k in kinds if k == "tool") >= 1, \
             f"{os.path.basename(path)} 无工具调用"
         assert isinstance(meta["seed_value"], int) and isinstance(meta["seed_index"], int)
-        # 每轮思考都必须能被回放到 web（无点击轮次也要有 think 事件，否则界面上无法出现）
+        # 每轮至少一种可回放记录：思考、模型输出或工具调用。真实运行允许某轮没有
+        # 思考/正文、只执行工具（只点击），也允许最后一轮直接输出总结；不能要求“每轮
+        # 都有 think”，否则会把真实日志判成坏数据。
         rounds = {e["round"] for e in events if e["kind"] == "round"}
-        thinks = {e["round"] for e in events if e["kind"] == "think"}
-        assert thinks == rounds, \
-            f"{os.path.basename(path)} 有轮次没有思考事件: {sorted(rounds - thinks)}"
+        recorded = ({e["round"] for e in events if e["kind"] == "think"}
+                    | {e["round"] for e in events if e["kind"] == "output"}
+                    | {e["round"] for e in events if e["kind"] == "tool"})
+        missing = rounds - recorded
+        assert not missing, \
+            f"{os.path.basename(path)} 有轮次既无思考/输出也无工具调用: {sorted(missing)}"
         print(f"  样例 {os.path.basename(path)} OK: 种子 区域{meta['seed_index']}={meta['seed_value']}，"
               f"轮次 {kinds.count('round')}，工具 {kinds.count('tool')}，输出 {kinds.count('output')}")
     print(f"样例数据 OK: 共 {len(samples)} 份，全部可解析且结构完整")
