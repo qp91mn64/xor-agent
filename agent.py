@@ -509,16 +509,17 @@ def main():
     args = parse_args()
     # .env 需在 get_api_key() 前加载（原 load_dotenv 在 get_api_key 内调用，晚于此处导致 .env 里的密钥读不到）
     load_dotenv(os.path.join(BASE, ".env"))  # 密钥等仍走 .env→os.environ（默认不覆盖已有环境变量）
-    log_file = os.path.join(BASE, get_log_filename("xor_agent"))  # 日志固定写到 BASE（不依赖 cwd）
+
+    # 建立本次运行文件夹（output/<时间戳>/，见 init_run_dir）：HTTP 固定 URL 映射依赖 RUN_ID，
+    # 且文件夹一旦建立即不随运行状态变化，无密钥等待期也算一次运行。日志也写进该文件夹，
+    # 一次运行的产物（state.json / state.png / reasoning_live.json / 日志）在同一目录。
+    init_run_dir()
+    log_file = os.path.join(RUN_DIR, get_log_filename("xor_agent"))
     # 日志始终记录模型思考/工具调用/输出（详细日志为默认，见 logger.log_model_response）
 
     xor_world.init(seed_value=args.seed, seed_index=args.seed_index)
     write_log(f"种子: 区域 {args.seed_index} = {args.seed}", log_file)
     write_log("画布: 8×8 区域，每区参数 -64..63；种子区域锁定不可修改", log_file)
-
-    # 建立本次运行文件夹（output/<时间戳>/，见 init_run_dir）：HTTP 固定 URL 映射依赖 RUN_ID，
-    # 且文件夹一旦建立即不随运行状态变化，无密钥等待期也算一次运行
-    init_run_dir()
 
     # 实时可视化 HTTP 服务（stdlib，无框架）：固定端口，被占时 fallback 随机；自动打开浏览器
     httpd, port = start_server(BASE, args.port)
@@ -675,7 +676,8 @@ def main():
         f"（其中重复调整 {click_count - coverage} 次）。",
         log_file,
     )
-    write_log(f"日志已保存: {log_file}，可视化 http://127.0.0.1:{port}/", log_file)
+    rel_log = os.path.relpath(log_file, BASE).replace(os.sep, "/")
+    write_log(f"日志已保存: {rel_log}，可视化 http://127.0.0.1:{port}/", log_file)
     print(result_text)
     if _state_fetch_seen and time.monotonic() - _last_state_fetch <= 15:
         write_log("最终状态已写入；等待页面取走（最多 4 秒）", log_file)
