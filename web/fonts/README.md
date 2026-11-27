@@ -1,6 +1,6 @@
-# 页面字体资产
+# 页面字体文件（第三方开源字体）
 
-正式页面（`web/index.html`）随项目打包的字体，来源与许可同 [references/fonts](../../references/fonts/)。
+正式页面（`web/index.html`）随项目打包的第三方开源字体，来源与许可同 [references/fonts](../../references/fonts/)。本项目只做格式转换与打包，不修改字形。
 
 | 文件 | 用途 | 许可 |
 |---|---|---|
