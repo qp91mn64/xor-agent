@@ -1,0 +1,10 @@
+{
+  "page": "references/ui-prototype-v4.html",
+  "mode": "rebuild",
+  "result": {
+    "before": 200,
+    "after": 200,
+    "max": 1932,
+    "autoFollow": false
+  }
+}

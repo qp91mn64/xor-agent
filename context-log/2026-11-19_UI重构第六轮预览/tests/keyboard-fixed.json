@@ -1,0 +1,17 @@
+{
+  "page": "references/ui-prototype-v4.html",
+  "mode": "keyboard",
+  "setup": {
+    "active": "timeline",
+    "clientHeight": 360,
+    "scrollHeight": 380,
+    "scrollTop": 20,
+    "autoFollow": true
+  },
+  "after": {
+    "active": "timeline",
+    "scrollTop": 0,
+    "max": 20,
+    "autoFollow": false
+  }
+}

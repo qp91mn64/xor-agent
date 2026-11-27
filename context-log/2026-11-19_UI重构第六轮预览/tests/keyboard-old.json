@@ -1,0 +1,17 @@
+{
+  "page": "references/_v4_keyboard_old.html",
+  "mode": "keyboard",
+  "setup": {
+    "active": "timeline",
+    "clientHeight": 360,
+    "scrollHeight": 380,
+    "scrollTop": 20,
+    "autoFollow": true
+  },
+  "after": {
+    "active": "timeline",
+    "scrollTop": 20,
+    "max": 20,
+    "autoFollow": true
+  }
+}
