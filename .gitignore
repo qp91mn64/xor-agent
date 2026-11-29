@@ -4,3 +4,5 @@ __pycache__/
 test-agent-src/
 output/
 references/
+# 上面的 references/ 会误伤嵌套目录；设计 skill 的样例要入库
+!.agents/skills/gui/references/
