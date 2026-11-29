@@ -85,10 +85,9 @@ python tests/probe_model_metadata.py  # 抓 API 原始返回，核对模型别�
 ```text
 xor-agent/
 ├── .agents
-│   ├── skills/                     # 可复用方法（DSH 自动发现）
-│   │   └── context-log/                # 存档上下文 skill
-│   └── skills-pending/             # 暂不参与自动发现
-│       └── browser-ui-test/            # 用探针脚本的浏览器 UI 测试 skill（待按 DSH 工具链重写）
+│   └── skills/                     # 可复用方法（DSH 自动发现）
+│       ├── browser-ui-test/            # 浏览器 UI 实测（模拟数据流 + DSH 浏览器工具）
+│       └── context-log/                # 存档上下文 skill
 ├── context-log/                    # 排查/实测/设计记录
 ├── tests/                          # 测试
 │   ├── selftest.py                     # 离线自测

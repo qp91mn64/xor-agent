@@ -32,7 +32,7 @@ set_region 点击的轮次（只查看/只评估/只输出总结）同样留档*
 浏览器实测：回放期间访问 http://127.0.0.1:<端口>/ 观察思考逐批流入、63 次点击逐步
 填满画布、结束状态变为 success、最后一轮的最终总结显示在它所属轮次里；不打开浏览器时
 可用 `python tests/check_timeline.py output/<运行ID>/state.json` 断言"每轮思考与正文都可见"。
-实测方法见 .agents/skills-pending/browser-ui-test/（暂未参与 DSH 自动发现，待按 DSH 工具链重写）。
+实测方法见 .agents/skills/browser-ui-test/（新会话用 `mcp__playwright-mcp__*` 工具打开）。
 """
 
 import argparse

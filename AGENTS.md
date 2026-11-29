@@ -79,6 +79,6 @@
 
 ### 环境（DSH）
 
-- 本仓库的 skill 放 `.agents/skills/` 才会被自动加载；`.agents/skills-pending/` 放暂不启用的 skill（browser-ui-test 待按 DSH 工具链重写）。
+- 本仓库的 skill 放 `.agents/skills/` 才会被自动加载；暂不启用的 skill 放 `.agents/skills-pending/`。
 - 沙箱报 `grantWrite` / `SetNamedSecurityInfoW failed`，或工作区写入被拒：加载 DSH 内置的 `diagnose-windows-sandbox-acl` skill 诊断修复，不要绕行；现场见 `context-log/2026-10-15_迁移DSH.md`。
 - 使用 Trae 开发期间的沙箱结论只写在 context-log 各文件的“迁移说明”里，未经 DSH 复核，不当作现行事实。
